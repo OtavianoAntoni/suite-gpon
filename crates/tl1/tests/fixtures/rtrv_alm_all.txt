@@ -1,0 +1,13 @@
+
+   OLT-EXEMPLO 26-12-22 17:58:56
+M  0 COMPLD
+   /* RTRV-ALM-ALL::ALL:::MN,,NSA */
+   "PON-1-1-2-6,PON:MN,NEWONT,NSA,12-21,16-31-28,,,:,
+   \"SERNUM =HWTCC0000001, SLID =                        ,
+    LOID =                        , USRATE =1.25g\""
+   "PON-1-1-5-10,PON:MN,NEWONT,NSA,12-21,16-26-23,,,:,
+   \"SERNUM =ALCL00000002, SLID =DEFAULT                 ,
+    LOID =                        , USRATE =1.25g\""
+   "ONT-1-1-6-15-26,ONT:MN,ONTLOOPDETECTMIS,NSA,12-21,16-17-0,,,:
+   \"ont loop detect Mismatch.ONT did not accept the configuration for ONT loop detect\","
+;

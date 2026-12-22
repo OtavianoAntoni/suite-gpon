@@ -71,7 +71,13 @@ fn codigo_nao_usa_comando_de_varredura_proibido() {
             continue; // este próprio teste
         }
         let Ok(txt) = fs::read_to_string(f) else { continue };
-        for (i, linha) in txt.lines().enumerate() {
+        // Teste inline (`#[cfg(test)]`) não vai para produção: é onde se prova que a recusa
+        // funciona, então pode citar o comando proibido como dado. Fora disso, não pode.
+        let codigo = txt.split("#[cfg(test)]").next().unwrap_or("");
+        for (i, linha) in codigo.lines().enumerate() {
+            if linha.trim_start().starts_with("//") {
+                continue; // documentação que explica a regra pode citar o comando
+            }
             if linha.contains("ALM-ALL") {
                 continue; // exceção medida: leitura de alarmes é leve
             }

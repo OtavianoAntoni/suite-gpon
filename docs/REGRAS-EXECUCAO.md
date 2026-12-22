@@ -72,7 +72,8 @@ O gate é o teste `crates/domain/tests/regra_de_execucao.rs` (roda em `cargo tes
 e no `scripts/verificar.sh`). Ele falha se:
 
 - `docs/REGRAS-EXECUCAO.md` sumir ou perder a frase da regra;
-- algum `.rs` do workspace voltar a conter um comando proibido:
+- algum `.rs` do workspace (fora de `#[cfg(test)]`, que é onde a recusa é provada) voltar a conter
+  um comando proibido:
   `RTRV-ONT::ALL`, `RTRV-COND-PON::ALL`, `RTRV-ONT-ALL`, `RTRV-ONTCARD::ALL`,
   `RTRV-PON::ALL` (a exceção `RTRV-ALM-ALL` é permitida e está testada);
 - a regra **R2** (consultar na web antes de executar) sumir de `docs/REGRAS-EXECUCAO.md` ou do

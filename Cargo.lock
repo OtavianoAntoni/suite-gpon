@@ -1165,6 +1165,14 @@ name = "gpon-domain"
 version = "0.1.0"
 
 [[package]]
+name = "gpon-tl1"
+version = "0.1.0"
+dependencies = [
+ "gpon-domain",
+ "gpon-transport",
+]
+
+[[package]]
 name = "gpon-transport"
 version = "0.1.0"
 dependencies = [

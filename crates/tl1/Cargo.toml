@@ -1,0 +1,12 @@
+[package]
+name = "gpon-tl1"
+description = "Codec TL1 (GR-833) + ReplayTransport — leitura de respostas TL1 sem rede"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Std-only, como o resto do núcleo: o codec é texto puro e o replay lê fixtures de transcrição.
+[dependencies]
+gpon-domain = { path = "../domain" }
+gpon-transport = { path = "../transport" }

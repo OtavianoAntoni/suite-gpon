@@ -1,0 +1,24 @@
+IP 0
+
+< 
+
+   OLT-EXEMPLO 26-12-22 18:37:17
+** 22298 REPT ALM SECACCESS
+   "SECACCESS-10-0-0-1:MJ,SECUMGTACCESS,NSA,12-22,18-37-17,,:
+   \"Successful Management login\",
+   \"TimeStamp : 22/12/26 18:37:10 , Username : SUPERUSER , Type : TL1\""
+;
+
+   OLT-EXEMPLO 26-12-22 18:37:17
+** 22299 REPT ALM ONT
+   "ONT-1-1-2-3-48:MJ,INACT,SA,12-22,18-37-17:\"ONT is inactive\","
+;
+
+Would you like a TL1 login(T) or TL1 normal session(N) ? [N]: N
+
+   OLT-EXEMPLO 26-12-22 17:59:25
+M  0 DENY
+   /* RTRV-ONT::ONT-1-1-1-13-10::; */
+   PLNA
+   /* Privilege, Login Not Active */
+;
