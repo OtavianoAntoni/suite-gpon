@@ -49,5 +49,28 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
 - conclusão provisória: recriar a busca exige falar com o **servidor AMS** — o que converge com a
   demanda acima.
 
-**Próximo passo proposto:** investigar o servidor AMS (conector JMX e serviços NBI) com o usuário do
-dono; é preciso autorização e escopo antes de tocar em rede.
+**Rodada 2 — servidor AMS investigado (23/12/2026, read-only):**
+
+- o usuário do analista **tem acesso ao NBI**: `GET /ams/services` responde **200** com credencial
+  (o 401 anterior era sem credencial). `/ams/services` não é índice navegável — nomes vêm da doc do
+  cliente; dois nomes fora da doc deram 404;
+- a doc NBI do cliente lista só managers de NE/provisionamento/ação
+  (`InventoryRetrievalMgrExtns`, `ManagedElementMgr(Extns)`, `EquipmentProvisioningMgr`,
+  `ActionExecutorMgr`, `TopologicalLinkControlMgr`, `UserManagementMgr`) — **nenhum** de busca de
+  ONT/assinante por serial;
+- o **Find** da GUI (botão direito em *Group Network*) filtra por **Serial number / ONT Serial
+  Number** sobre os atributos de assinante (SMA), base no servidor (MySQL); exige a função
+  **"Find - Run"**; o resultado só tem "Copy All" (Table View/Object Details salvam CSV/XML);
+- recriar fora do Eclipse pede um PoC Java: o cliente traz JDK 1.8 e `wildfly-client-all.jar`, fala
+  `remote://<host>:4447` com `securityDomain=axs` e chamada **EJB remota** (JMX puro provavelmente
+  não basta) — não provado;
+- travas: limite de sessões por usuário (já estourado antes), NBI não aparece em
+  *Administration → Sessions*, inatividade 480 min, "Maximum Login Failures" existe; o console
+  WildFly (9990) está exposto na rede — **achado de segurança a reportar**, não usado;
+- **pergunta aberta ao dono:** para buscar SN direto na OLT o candidato é
+  `show equipment ont index sn:...`, mas não há fonte pública que confirme (R2 proíbe por analogia).
+  Falta o **CLI Command Guide** do R6.x ou autorização para ler a ajuda (`show equipment ont index ?`)
+  em **uma** OLT — o login gera alarme major no AMS.
+
+Evidência local: `suite-gpon-evidence/ams-busca-sn-20261223/INDEX.md` +
+`ams-sumicity-20261223/raw/nbi_services_index.html`.
