@@ -40,6 +40,23 @@
 	let ponte: Ponte | null = null;
 	let demo = $state(false);
 	let erro = $state<string | null>(null);
+	/** Avisos do start (ex.: fonte ao vivo salva que não autenticou). */
+	let avisos = $state<string[]>([]);
+	/** Cadastro de fonte ao vivo (NE Nokia 7360): segredo vai para o cofre do SO, nunca arquivo. */
+	let mostrandoFonte = $state(false);
+	let erroFonte = $state<string | null>(null);
+	let salvandoFonte = $state(false);
+	let formFonte = $state({
+		id: '',
+		rotulo: '',
+		host: '',
+		olt_id: '',
+		olt_modelo: '7360 ISAM FX-8',
+		cli_usuario: '',
+		cli_senha: '',
+		tl1_usuario: '',
+		tl1_senha: ''
+	});
 
 	let fontes = $state<Fonte[]>([]);
 	let oltas = $state<Record<string, Olt[]>>({});
@@ -48,6 +65,8 @@
 	let aberto = $state<Record<string, boolean>>({});
 
 	let fonteSel = $state<Fonte | null>(null);
+	/** Fonte ao vivo (NE real): na v1 a tela esconde escrita e massiva — o núcleo também recusa. */
+	let aoVivo = $derived(fonteSel?.ao_vivo ?? false);
 	let oltSel = $state<Olt | null>(null);
 	let ponSel = $state<Pon | null>(null);
 	let onuSel = $state<Onu | null>(null);
@@ -111,6 +130,11 @@
 		const { ponte: p, demo: ehDemo } = await ponteDaTela();
 		ponte = p;
 		demo = ehDemo;
+		try {
+			avisos = (await p.avisosFontes()) ?? [];
+		} catch {
+			avisos = [];
+		}
 		try {
 			fontes = await p.fontes();
 			if (fontes.length) {
@@ -212,11 +236,13 @@
 				registrar(`falha ao listar ONUs: ${e}`, 'erro');
 			}
 		}
-		await analisar();
+		// NE ao vivo: a análise de massiva saiu da v1 (o NE não informa hora de queda).
+		if (!aoVivo) await analisar();
 	}
 
 	async function analisar() {
 		if (!ponte || !fonteSel || !ponSel) return;
+		if (fonteSel.ao_vivo) return;
 		analisando = true;
 		try {
 			massiva = await ponte.massiva(fonteSel.id, ponSel.olt, {
@@ -407,6 +433,73 @@
 		}
 	}
 
+	/** Cadastra e conecta uma fonte ao vivo. O login acontece no núcleo; aqui só se mostra o erro. */
+	async function conectarFonteAoVivo() {
+		if (!ponte) return;
+		erroFonte = null;
+		salvandoFonte = true;
+		try {
+			const f = await ponte.adicionarFonteAoVivo({
+				id: formFonte.id.trim(),
+				rotulo: formFonte.rotulo.trim(),
+				host: formFonte.host.trim(),
+				olt_id: formFonte.olt_id.trim(),
+				olt_modelo: formFonte.olt_modelo.trim() || undefined,
+				cli_usuario: formFonte.cli_usuario.trim(),
+				cli_senha: formFonte.cli_senha,
+				tl1_usuario: formFonte.tl1_usuario.trim() || undefined,
+				tl1_senha: formFonte.tl1_senha || undefined
+			});
+			formFonte = {
+				id: '',
+				rotulo: '',
+				host: '',
+				olt_id: '',
+				olt_modelo: '7360 ISAM FX-8',
+				cli_usuario: '',
+				cli_senha: '',
+				tl1_usuario: '',
+				tl1_senha: ''
+			};
+			mostrandoFonte = false;
+			fontes = await ponte.fontes();
+			registrar(`fonte ao vivo '${f.rotulo}' conectada (${f.protocolo})`);
+			await abrirFonte(f);
+		} catch (e) {
+			erroFonte = String(e).replace(/^Error:\s*/, '');
+			registrar(`cadastro de fonte recusado: ${erroFonte}`, 'erro');
+		} finally {
+			salvandoFonte = false;
+		}
+	}
+
+	/** Reconecta fonte ao vivo sem sessão (login falhou no start ou a sessão caiu). */
+	async function reconectarFonte(id: string) {
+		if (!ponte) return;
+		try {
+			const f = await ponte.reconectarFonteAoVivo(id);
+			// cache da fonte cai junto: sessão nova pode ver inventário diferente
+			delete oltas[id];
+			delete pons[f.id];
+			oltas = { ...oltas };
+			pons = { ...pons };
+			fontes = await ponte.fontes();
+			registrar(`fonte '${f.rotulo}' reconectada`);
+		} catch (e) {
+			fontes = await ponte.fontes();
+			registrar(`reconectar '${id}': ${String(e).replace(/^Error:\s*/, '')}`, 'erro');
+		}
+	}
+
+	/** Relê a PON no NE ao vivo (o cache da tela pode estar velho). */
+	async function recarregarPon() {
+		if (!ponte || !ponSel) return;
+		const chave = caminhoPon(ponSel.rack, ponSel.subrack, ponSel.slot, ponSel.porta);
+		delete onus[chave];
+		onus = { ...onus };
+		await abrirPon(ponSel);
+	}
+
 	function atalhos(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
 			busca = null;
@@ -430,14 +523,26 @@
 
 		<form class="find" onsubmit={(e) => (e.preventDefault(), procurar())}>
 			<label class="oculto" for="find-criterio">Critério de busca</label>
-			<select id="find-criterio" bind:value={criterio}>
+			<select id="find-criterio" bind:value={criterio} disabled={aoVivo}>
 				<option value="sn">SN</option>
 				<option value="alias">ALIAS</option>
 				<option value="vlan">VLAN</option>
 			</select>
 			<label class="oculto" for="find-termo">Valor</label>
-			<input id="find-termo" bind:value={termo} placeholder="Find by…" autocomplete="off" />
-			<button type="submit" disabled={!termo.trim()}>buscar</button>
+			<input
+				id="find-termo"
+				bind:value={termo}
+				placeholder={aoVivo ? 'busca global indisponível no NE ao vivo (v1)' : 'Find by…'}
+				autocomplete="off"
+				disabled={aoVivo}
+			/>
+			<button
+				type="submit"
+				disabled={!termo.trim() || aoVivo}
+				title={aoVivo
+					? 'no NE ao vivo a busca por SN/ALIAS não tem comando único (exigiria varrer PONs — R1)'
+					: undefined}>buscar</button
+			>
 		</form>
 
 		<div class="modulos" aria-label="Origem dos comandos">
@@ -455,6 +560,11 @@
 
 	{#if erro}
 		<div class="erro" role="alert">núcleo indisponível: {erro}</div>
+	{/if}
+	{#if avisos.length}
+		<div class="erro" role="status">
+			{#each avisos as a (a)}<div>{a}</div>{/each}
+		</div>
 	{/if}
 
 	<div class="corpo">
@@ -487,8 +597,19 @@
 							<button class="no n1" class:sel={fonteSel?.id === f.id} onclick={() => abrirFonte(f)} aria-expanded={!!aberto[f.id]}>
 								<span class="seta">{aberto[f.id] ? '▾' : '▸'}</span>
 								<span class="rotulo">{f.rotulo}</span>
-								<span class="meta">{f.perfil}</span>
+								<span class="meta"
+									>{f.perfil}{f.ao_vivo ? ' · ao vivo' : ''}{f.ao_vivo && !f.conectada
+										? ' · sem sessão'
+										: ''}</span
+								>
 							</button>
+							{#if f.ao_vivo && !f.conectada}
+								<button
+									class="link"
+									onclick={() => reconectarFonte(f.id)}
+									title={f.motivo ?? 'sessão não aberta'}>reconectar</button
+								>
+							{/if}
 							{#if aberto[f.id]}
 								<ul>
 									{#each oltas[f.id] ?? [] as o (o.id)}
@@ -521,7 +642,7 @@
 																								>
 																									<span class="seta">·</span>
 																									<span class="rotulo">PON {p.rotulo}</span>
-																									<span class="meta">{p.onus} ONU</span>
+																									{#if !aoVivo}<span class="meta">{p.onus} ONU</span>{/if}
 																								</button>
 																								{#if ponSel?.rotulo === p.rotulo && ponSel?.olt === p.olt}
 																									<ul>
@@ -556,6 +677,53 @@
 						</li>
 					{/each}
 				</ul>
+				{#if !demo}
+					<div class="fonte-nova">
+						<button class="link" onclick={() => (mostrandoFonte = !mostrandoFonte)}>
+							{mostrandoFonte ? 'cancelar' : '＋ fonte ao vivo (Nokia)'}
+						</button>
+						{#if mostrandoFonte}
+							<form class="form-fonte" onsubmit={(e) => (e.preventDefault(), conectarFonteAoVivo())}>
+								<input bind:value={formFonte.id} placeholder="id (ex.: olt-cucaragp3)" class="mono" />
+								<input bind:value={formFonte.rotulo} placeholder="rótulo" />
+								<input bind:value={formFonte.host} placeholder="host / IP" class="mono" />
+								<input bind:value={formFonte.olt_id} placeholder="id da OLT" class="mono" />
+								<input bind:value={formFonte.olt_modelo} placeholder="modelo" />
+								<input bind:value={formFonte.cli_usuario} placeholder="usuário CLI (telnet 23)" />
+								<input
+									bind:value={formFonte.cli_senha}
+									placeholder="senha CLI"
+									type="password"
+									autocomplete="off"
+								/>
+								<input bind:value={formFonte.tl1_usuario} placeholder="usuário TL1 (1023, opcional)" />
+								<input
+									bind:value={formFonte.tl1_senha}
+									placeholder="senha TL1 (opcional)"
+									type="password"
+									autocomplete="off"
+								/>
+								{#if erroFonte}<p class="erro-linha" role="alert">{erroFonte}</p>{/if}
+								<button
+									type="submit"
+									disabled={salvandoFonte ||
+										!formFonte.id.trim() ||
+										!formFonte.host.trim() ||
+										!formFonte.cli_usuario.trim() ||
+										!formFonte.cli_senha ||
+										!formFonte.olt_id.trim()}
+								>
+									{salvandoFonte ? 'conectando…' : 'conectar e listar'}
+								</button>
+								<p class="nota">
+									o login é feito uma vez — cada login CLI gera alarme no AMS. A senha vai para o
+									cofre do Windows, nunca para arquivo. Sem senha TL1, “detalhe da ONU” e
+									“alarmes” ficam indisponíveis nesta fonte.
+								</p>
+							</form>
+						{/if}
+					</div>
+				{/if}
 			</div>
 		</aside>
 
@@ -638,7 +806,14 @@
 								<div><dt>IP</dt><dd class="mono">{oltDetalhe.ip}</dd></div>
 								<div><dt>software</dt><dd>{oltDetalhe.sw_version}</dd></div>
 								<div><dt>slots</dt><dd>{oltDetalhe.slots}</dd></div>
-								<div><dt>uptime</dt><dd>{oltDetalhe.uptime_dias} dias ({oltDetalhe.uptime_horas} h)</dd></div>
+								<div>
+									<dt>uptime</dt>
+									<dd>
+										{oltDetalhe.uptime_dias === null
+											? 'não informado pelo NE'
+											: `${oltDetalhe.uptime_dias} dias (${oltDetalhe.uptime_horas} h)`}
+									</dd>
+								</div>
 								<div>
 									<dt>temperatura</dt>
 									<dd>
@@ -664,19 +839,27 @@
 					<header class="cabecalho">
 						<h1>PON {ponSel.rotulo} · {oltSel?.modelo ?? ponSel.olt}</h1>
 						<div class="controles">
-							<label>
-								janela
-								<select bind:value={janela} onchange={analisar}>
-									{#each [1, 3, 5, 10, 15] as j}<option value={j}>{j} min</option>{/each}
-								</select>
-							</label>
-							<button onclick={analisar} disabled={analisando}>{analisando ? 'analisando…' : 'reanalisar'}</button>
-							<button onclick={exportarCsv} disabled={!massiva?.clusters.length}>exportar CSV</button>
-							<button onclick={() => (mostrandoAutorizar = !mostrandoAutorizar)}>＋ autorizar ONU</button>
+							{#if aoVivo}
+								<button onclick={recarregarPon}>recarregar a PON</button>
+								<span class="meta">
+									leitura ao vivo: massiva por hora de queda e escritas estão desligadas nesta
+									versão
+								</span>
+							{:else}
+								<label>
+									janela
+									<select bind:value={janela} onchange={analisar}>
+										{#each [1, 3, 5, 10, 15] as j}<option value={j}>{j} min</option>{/each}
+									</select>
+								</label>
+								<button onclick={analisar} disabled={analisando}>{analisando ? 'analisando…' : 'reanalisar'}</button>
+								<button onclick={exportarCsv} disabled={!massiva?.clusters.length}>exportar CSV</button>
+								<button onclick={() => (mostrandoAutorizar = !mostrandoAutorizar)}>＋ autorizar ONU</button>
+							{/if}
 						</div>
 					</header>
 
-					{#if mostrandoAutorizar}
+					{#if mostrandoAutorizar && !aoVivo}
 						<section class="dialogo" aria-label="Autorizar ONU">
 							<header class="linha">
 								<strong>autorizar ONU na PON {ponSel.rotulo}</strong>
@@ -849,6 +1032,9 @@
 							nível óptico não está na Fase 1: é o primeiro item da Fase 2 (em C a evidência é <code>P</code>).
 						</p>
 
+						{#if aoVivo}
+							<p class="nota">leitura ao vivo — escrita desligada nesta versão.</p>
+						{:else}
 						<div class="acoes">
 							<button onclick={() => pedirPrevia('reset')}>reiniciar ONU</button>
 							<button class="perigo" onclick={pedirPreviaDesautorizacao}>desautorizar ONU</button>
@@ -865,6 +1051,7 @@
 								</button>
 							{/if}
 						</div>
+						{/if}
 
 						{@render dialogoEscrita()}
 					</section>
@@ -937,8 +1124,12 @@
 			{:else}
 				<header class="cabecalho"><h1>F1 — o que esta suíte faz</h1></header>
 				<ul class="f1">
-					<li><strong>Fase 1</strong> conversa só com o <em>mock</em> em memória: nenhuma OLT real é tocada.</li>
-					<li>16 operações canônicas (12 leituras + 4 escritas); o módulo de referência é <code>C</code>.</li>
+					<li>
+						<strong>Fase 1</strong> usa as fixtures embutidas; a <strong>v1 operacional</strong> fala
+						com a OLT Nokia 7360 ao vivo (CLI telnet 23 + TL1 telnet 1023) em <strong>modo
+						leitura</strong> — escritas e massiva por hora de queda ficam desligadas no NE real.
+					</li>
+					<li>16 operações canônicas (12 leituras + 4 escritas); o módulo piloto é <code>A</code>.</li>
 					<li>Busca por <strong>SN</strong> e <strong>ALIAS</strong> agora; <strong>VLAN</strong> chega na Fase 2.</li>
 					<li>Ordenar a PON pela hora da queda é o que permite ver massiva sem clicar em cada cliente.</li>
 					<li>Operações destrutivas aparecem com <span class="marca">⚠</span> e pedem confirmação dupla.</li>
@@ -967,6 +1158,19 @@
 </div>
 
 <style>
+	.fonte-nova {
+		padding: 0.5rem;
+	}
+	.form-fonte {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		margin-top: 0.4rem;
+	}
+	.form-fonte input {
+		font: inherit;
+		padding: 0.3rem;
+	}
 	.app {
 		display: grid;
 		grid-template-rows: auto auto 1fr auto;

@@ -46,6 +46,9 @@ Sem exceção autorizada até o momento. Soma-se à R1: consultar não autoriza 
 - Decisões que sobrepõem a SPEC: `docs/DECISOES.md` (errata > SPEC; medição não muda por decisão).
 - Piloto do adaptador = **A (Nokia, TL1 + CLI-XML)**; a UI espelha o AMS. O código já é A: fixture
   `nokia-7360` no `mock-ne-nokia` e `PHASE1_MODULE = Module::A` (23/12/2026).
+- **v1 operacional = leitura ao vivo no 7360** (CLI telnet 23 + TL1 telnet 1023), cadastro de fonte
+  pela tela com segredo no cofre; escritas e massiva por hora de queda **desligadas** no NE real.
+  Spec curta e limites honestos em `docs/V1-OPERACIONAL-A.md`.
 - Restrições de ouro: sem runtime dos legados · sem credencial em arquivo (cofre) · UI sem
   animação (o build quebra) · Fases 0–1 com testes 100% mock.
 - Estilo de trabalho do dono: respostas curtas em pt-BR com comando + saída real; sem roteiro de

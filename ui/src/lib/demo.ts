@@ -28,7 +28,10 @@ const FONTE: Fonte = {
 	modelo: 'MA5800-X7',
 	host: '10.0.0.10',
 	protocolo: 'ssh',
-	modulo: 'A'
+	modulo: 'A',
+	ao_vivo: false,
+	conectada: true,
+	motivo: null
 };
 
 const OLT: Olt = {
@@ -147,7 +150,7 @@ export const ponteDemo: Ponte = {
 			sw_version: OLT.sw_version,
 			slots: OLT.slots,
 			uptime_dias: OLT.uptime_dias,
-			uptime_horas: OLT.uptime_dias * 24,
+			uptime_horas: OLT.uptime_dias === null ? null : OLT.uptime_dias * 24,
 			temperatura_c: OLT.temperatura_c,
 			pons: PONS.length
 		};
@@ -243,6 +246,15 @@ export const ponteDemo: Ponte = {
 		};
 	},
 	async auditoria(): Promise<AuditoriaItem[]> {
+		return [];
+	},
+	async adicionarFonteAoVivo() {
+		throw new Error('modo demonstração: cadastro de fonte ao vivo só existe dentro do app');
+	},
+	async reconectarFonteAoVivo() {
+		throw new Error('modo demonstração: cadastro de fonte ao vivo só existe dentro do app');
+	},
+	async avisosFontes(): Promise<string[]> {
 		return [];
 	},
 	async massiva(_fonte, _olt, _pon, janelaMin): Promise<Massiva> {

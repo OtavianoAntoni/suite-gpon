@@ -1,11 +1,18 @@
-//! Ponte entre a UI e o NE (Fases 0/1: o NE é o `mock-ne-nokia`, embutido no binário).
+//! Ponte entre a UI e o NE — fontes cadastradas: as fixtures embutidas (mock) e o NE ao vivo.
 //!
 //! Duas regras:
 //! - **Todo acesso passa por `CanonicalCmd`** — a UI nunca lê campo de struct direto do mock.
-//!   Trocar o mock por SSH na Fase 2 não muda nenhum comando daqui.
+//!   Trocar o mock pelo NE real não muda nenhum comando daqui: muda qual `Transport` responde.
 //! - **A UI nunca recebe mais do que precisa**: os DTOs são achatados e trazem rótulo pronto
 //!   (estado, tecnologia), porque formatação de domínio na tela é onde o legado erra primeiro.
+//!
+//! Escopo da v1 operacional (leitura ao vivo): com fonte ao vivo, **escritas** e a **análise de
+//! massiva por hora de queda** ficam desligadas — o NE não informa hora de queda e nenhuma escrita
+//! foi executada em equipamento (`docs/DECISOES.md`, 23/12/2026).
 
+use crate::ao_vivo::{self, ConfigAoVivo, FonteAoVivoEntrada};
+use crate::guarda::{agora_utc, Auditoria, Guarda, Pedido, RegistroAuditoria, TipoEscrita};
+use gpon_cofre::Cofre;
 use gpon_transport::analise::{agrupar_massiva, JANELA_PADRAO_MIN};
 use gpon_transport::testing::bloquear;
 use gpon_transport::{
@@ -13,23 +20,58 @@ use gpon_transport::{
     SourceId, Transport,
 };
 use mock_ne_nokia::{Fixture, ModeloNe};
-use crate::cofre_sistema::CofreDoSistema;
-use crate::guarda::{agora_utc, Auditoria, Guarda, Pedido, RegistroAuditoria, TipoEscrita};
-use gpon_cofre::{Cofre, Segredo};
 use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
 
-/// Um NE carregado: o perfil (família) e o transporte que responde por ele.
+/// Um NE carregado: a identidade (fonte) e o transporte que responde por ele.
 pub struct Ne {
     pub fonte: SourceId,
     pub rotulo: String,
     pub perfil: String,
     pub modelo: String,
-    transporte: gpon_transport::testing::InMemoryTransport,
+    pub host: String,
+    pub protocolo: String,
+    pub credencial_ref: String,
+    pub olt_ids: Vec<OltId>,
+    /// `true` = NE de verdade (telnet). Na v1 isso desliga escrita e massiva.
+    pub ao_vivo: bool,
+    /// Presente só em fonte ao vivo — é o que vai para `fontes_ao_vivo.json` (sem segredo).
+    pub config: Option<ConfigAoVivo>,
+    pub(crate) transporte: Option<Box<dyn Transport>>,
+    pub(crate) motivo_sem_sessao: Option<String>,
+}
+
+impl Ne {
+    pub fn conectada(&self) -> bool {
+        self.transporte.is_some()
+    }
+
+    pub fn modulo(&self) -> String {
+        self.transporte
+            .as_ref()
+            .map(|t| t.module().tag().to_string())
+            .unwrap_or_else(|| "A".to_string())
+    }
+
+    /// O transporte desta fonte, ou o motivo de não haver sessão.
+    pub fn transporte(&self) -> Result<&dyn Transport, String> {
+        match &self.transporte {
+            Some(t) => Ok(t.as_ref()),
+            None => Err(format!(
+                "fonte {} sem sessão: {}",
+                self.rotulo,
+                self.motivo_sem_sessao.as_deref().unwrap_or("sessão não aberta")
+            )),
+        }
+    }
 }
 
 pub struct Aplicacao {
-    nes: Vec<Ne>,
-    /// Cofre do sistema (keyring). A UI só toca aqui por comando explícito — não há auto-seed.
+    nes: RwLock<Vec<Arc<Ne>>>,
+    dir_dados: RwLock<Option<PathBuf>>,
+    avisos: Mutex<Vec<String>>,
+    /// Cofre do sistema (keyring na casca; em memória nos testes). Sem auto-seed.
     pub cofre: Box<dyn Cofre>,
     pub guarda: Guarda,
     pub auditoria: Auditoria,
@@ -38,7 +80,7 @@ pub struct Aplicacao {
 impl Aplicacao {
     /// Carrega os três perfis das fixtures embutidas (piloto A primeiro). Falhar aqui é bug de
     /// build, não de ambiente: por isso o `expect` (e o CI roda este caminho nos testes).
-    pub fn carregar() -> Self {
+    pub fn carregar(cofre: Box<dyn Cofre>) -> Self {
         let mut nes = Vec::new();
         for (modelo, rotulo) in [
             (ModeloNe::Nokia7360, "lab-nokia-7360"),
@@ -46,14 +88,23 @@ impl Aplicacao {
             (ModeloNe::Ma5600t, "lab-ma5600t"),
         ] {
             let f = Fixture::carregar_embutido(modelo).expect("fixture embutida inválida");
-            let fonte = f.transporte.fontes[0].id.clone();
-            nes.push(Ne {
-                fonte,
+            let fonte = f.transporte.fontes[0].clone();
+            let olt_ids = f.transporte.olts.iter().map(|o| o.id.clone()).collect();
+            let modelo_do_ne = f.transporte.olts[0].modelo.clone();
+            nes.push(Arc::new(Ne {
+                fonte: fonte.id.clone(),
                 rotulo: rotulo.to_string(),
                 perfil: modelo.perfil().to_string(),
-                modelo: f.transporte.olts[0].modelo.clone(),
-                transporte: f.transporte,
-            });
+                modelo: modelo_do_ne,
+                host: fonte.host.clone(),
+                protocolo: fonte.protocolo.clone(),
+                credencial_ref: fonte.credencial_ref.clone(),
+                olt_ids,
+                ao_vivo: false,
+                config: None,
+                transporte: Some(Box::new(f.transporte)),
+                motivo_sem_sessao: None,
+            }));
         }
         // Duas fixtures com a MESMA fonte fariam `ne(fonte)` devolver o NE errado, e a tela diria
         // "a fonte X não serve a OLT Y" em vez de mostrar o dado. Dado embutido contraditório não
@@ -67,27 +118,173 @@ impl Aplicacao {
             );
         }
         Self {
-            nes,
-            cofre: Box::new(CofreDoSistema::default()),
+            nes: RwLock::new(nes),
+            dir_dados: RwLock::new(None),
+            avisos: Mutex::new(Vec::new()),
+            cofre,
             guarda: Guarda::default(),
             auditoria: Auditoria::default(),
         }
     }
 
-    /// O pedido de escrita carrega a OLT, não a fonte: quem sabe qual NE serve é o app.
-    fn ne_por_olt(&self, olt: &str) -> Result<&Ne, String> {
-        self.nes
+    pub fn definir_dir_dados(&self, dir: PathBuf) {
+        if let Ok(mut d) = self.dir_dados.write() {
+            *d = Some(dir);
+        }
+    }
+
+    pub fn avisos_de(&self) -> Vec<String> {
+        self.avisos.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+
+    fn avisar(&self, msg: String) {
+        if let Ok(mut v) = self.avisos.lock() {
+            v.push(msg);
+        }
+    }
+
+    fn caminho_fontes(&self) -> Option<PathBuf> {
+        self.dir_dados
+            .read()
+            .ok()
+            .and_then(|d| d.clone())
+            .map(|d| d.join("fontes_ao_vivo.json"))
+    }
+
+    fn lista(&self) -> Result<std::sync::RwLockReadGuard<'_, Vec<Arc<Ne>>>, String> {
+        self.nes.read().map_err(|_| "lista de fontes envenenada".to_string())
+    }
+
+    /// Fontes cadastradas (cópia dos `Arc` — barato e sem segurar o lock).
+    pub fn nes(&self) -> Vec<Arc<Ne>> {
+        self.lista().map(|l| l.clone()).unwrap_or_default()
+    }
+
+    pub fn ne(&self, fonte: &str) -> Result<Arc<Ne>, String> {
+        self.lista()?
             .iter()
-            .find(|ne| ne.transporte.olts.iter().any(|o| o.id.as_str() == olt))
+            .find(|ne| ne.fonte.as_str() == fonte)
+            .cloned()
+            .ok_or_else(|| format!("fonte desconhecida: {fonte}"))
+    }
+
+    /// O pedido de escrita carrega a OLT, não a fonte: quem sabe qual NE serve é o app.
+    pub fn ne_por_olt(&self, olt: &str) -> Result<Arc<Ne>, String> {
+        self.lista()?
+            .iter()
+            .find(|ne| ne.olt_ids.iter().any(|o| o.as_str() == olt))
+            .cloned()
             .ok_or_else(|| format!("nenhuma fonte serve a OLT {olt}"))
     }
 
-    fn ne(&self, fonte: &str) -> Result<&Ne, String> {
-        self.nes
-            .iter()
-            .find(|ne| ne.fonte.as_str() == fonte)
-            .ok_or_else(|| format!("fonte desconhecida: {fonte}"))
+    fn guardar_configs(&self) -> Result<(), String> {
+        let Some(caminho) = self.caminho_fontes() else {
+            return Ok(());
+        };
+        let cfgs: Vec<ConfigAoVivo> =
+            self.lista()?.iter().filter_map(|ne| ne.config.clone()).collect();
+        ao_vivo::gravar_arquivo(&caminho, &cfgs)
     }
+
+    /// Ler as fontes ao vivo salvas e **tentar** abrir as sessões. Login que falha não apaga o
+    /// cadastro: a fonte entra sem sessão, com o motivo, e a tela oferece reconectar.
+    pub fn carregar_fontes_ao_vivo(&self) {
+        let Some(caminho) = self.caminho_fontes() else {
+            return;
+        };
+        let cfgs = match ao_vivo::ler_arquivo(&caminho) {
+            Ok(c) => c,
+            Err(e) => {
+                self.avisar(format!("fontes ao vivo não carregadas: {e}"));
+                return;
+            }
+        };
+        let mut novos: Vec<Arc<Ne>> = Vec::new();
+        for cfg in cfgs {
+            let ne = match ao_vivo::conectar(&cfg, self.cofre.as_ref()) {
+                Ok(ne) => ne,
+                Err(motivo) => {
+                    self.avisar(format!("fonte '{}' sem sessão: {motivo}", cfg.id));
+                    ao_vivo::ne_sem_sessao(&cfg, motivo)
+                }
+            };
+            novos.push(Arc::new(ne));
+        }
+        if !novos.is_empty() {
+            if let Ok(mut l) = self.nes.write() {
+                l.extend(novos);
+            }
+        }
+    }
+
+    /// Cadastra uma fonte ao vivo: autentica primeiro, grava o segredo no cofre depois.
+    /// Nada é gravado se o login falhar (credencial que não autentica não entra no cofre).
+    pub fn adicionar_fonte_ao_vivo(&self, entrada: FonteAoVivoEntrada) -> Result<FonteDto, String> {
+        let cfg = entrada.config()?;
+        if self.lista()?.iter().any(|ne| ne.fonte.as_str() == cfg.id) {
+            return Err(format!("já existe fonte com id '{}'", cfg.id));
+        }
+
+        let ne = ao_vivo::conectar_com(
+            &cfg,
+            &entrada.cli_senha,
+            entrada.tl1_senha.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        )?;
+
+        self.cofre
+            .guardar(&cfg.ref_cli(), &gpon_cofre::Segredo::novo(entrada.cli_senha.clone()))
+            .map_err(|e| format!("cofre recusou a credencial do CLI: {e}"))?;
+        if let Some(senha) = &entrada.tl1_senha {
+            if !senha.trim().is_empty() {
+                self.cofre
+                    .guardar(&cfg.ref_tl1(), &gpon_cofre::Segredo::novo(senha.clone()))
+                    .map_err(|e| format!("cofre recusou a credencial do TL1: {e}"))?;
+            }
+        }
+
+        let ne = Arc::new(ne);
+        let dto = fonte_dto(&ne);
+        self.nes
+            .write()
+            .map_err(|_| "lista de fontes envenenada".to_string())?
+            .push(ne);
+        if let Err(e) = self.guardar_configs() {
+            self.avisar(format!("fonte '{}' cadastrada, mas não gravada em disco: {e}", cfg.id));
+        }
+        Ok(dto)
+    }
+
+    /// Abre sessão nova para uma fonte ao vivo já cadastrada (o operador manda, não é loop).
+    pub fn reconectar_fonte_ao_vivo(&self, id: &str) -> Result<FonteDto, String> {
+        let atual = self.ne(id)?;
+        let cfg = atual
+            .config
+            .clone()
+            .ok_or_else(|| format!("fonte '{id}' não é ao vivo (fixture embutida)"))?;
+        let novo = match ao_vivo::conectar(&cfg, self.cofre.as_ref()) {
+            Ok(ne) => Arc::new(ne),
+            Err(motivo) => {
+                self.substituir(id, Arc::new(ao_vivo::ne_sem_sessao(&cfg, motivo.clone())));
+                return Err(format!("reconectar '{id}' falhou: {motivo}"));
+            }
+        };
+        let dto = fonte_dto(&novo);
+        self.substituir(id, novo);
+        Ok(dto)
+    }
+
+    fn substituir(&self, id: &str, novo: Arc<Ne>) {
+        if let Ok(mut l) = self.nes.write() {
+            if let Some(pos) = l.iter().position(|n| n.fonte.as_str() == id) {
+                l[pos] = novo;
+            }
+        }
+    }
+}
+
+/// Verdadeiro quando a fonte é NE real (v1: escritas e massiva desligadas).
+fn ao_vivo(ne: &Ne) -> bool {
+    ne.ao_vivo
 }
 
 // ---------- DTOs (o que a tela recebe) ----------
@@ -100,11 +297,30 @@ pub struct FonteDto {
     pub modelo: String,
     pub host: String,
     pub protocolo: String,
-    /// Sempre `C` nesta fase: o mock é a família Huawei.
     pub modulo: String,
+    /// `true` = NE ao vivo (telnet). Na v1 a tela desliga escrita e massiva.
+    pub ao_vivo: bool,
+    /// `false` = cadastro existe mas a sessão não está aberta (ver `motivo`).
+    pub conectada: bool,
+    pub motivo: Option<String>,
 }
 
-#[derive(Serialize)]
+fn fonte_dto(ne: &Ne) -> FonteDto {
+    FonteDto {
+        id: ne.fonte.as_str().to_string(),
+        rotulo: ne.rotulo.clone(),
+        perfil: ne.perfil.clone(),
+        modelo: ne.modelo.clone(),
+        host: ne.host.clone(),
+        protocolo: ne.protocolo.clone(),
+        modulo: ne.modulo(),
+        ao_vivo: ne.ao_vivo,
+        conectada: ne.conectada(),
+        motivo: ne.motivo_sem_sessao.clone(),
+    }
+}
+
+#[derive(Serialize, Debug)]
 pub struct OltDto {
     pub id: String,
     pub modelo: String,
@@ -112,7 +328,8 @@ pub struct OltDto {
     pub ip: String,
     pub sw_version: String,
     pub slots: u16,
-    pub uptime_dias: u64,
+    /// `None` = o NE não informou uptime (não é zero!).
+    pub uptime_dias: Option<u64>,
     pub temperatura_c: Option<i16>,
 }
 
@@ -175,7 +392,7 @@ pub struct BuscaDto {
     pub modulo: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct QuedaDto {
     /// Id da ONU — é o que permite clicar na linha e abrir o cliente (§7.4).
     pub id: String,
@@ -189,7 +406,7 @@ pub struct QuedaDto {
     pub motivo: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct ClusterDto {
     /// Hora da queda mais antiga do grupo (texto do NE, sem reformatar).
     pub inicio: String,
@@ -199,7 +416,7 @@ pub struct ClusterDto {
     pub quedas: Vec<QuedaDto>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct MassivaDto {
     pub janela_min: i64,
     /// ONUs da PON que entraram na análise (as que têm hora de queda).
@@ -236,7 +453,15 @@ fn onu_dto(o: &gpon_transport::Onu) -> OnuDto {
     }
 }
 
-fn onus_de(ne: &Ne, olt: &str, pon: Option<(u8, u8, u8, u8)>, filtro: Option<String>, limit: usize, ordem: OrdemOnu) -> Result<PaginaOnusDto, String> {
+fn onus_de(
+    ne: &Ne,
+    olt: &str,
+    pon: Option<(u8, u8, u8, u8)>,
+    filtro: Option<String>,
+    limit: usize,
+    ordem: OrdemOnu,
+) -> Result<PaginaOnusDto, String> {
+    let t = ne.transporte()?;
     let cmd = CanonicalCmd::ListOnus {
         olt: OltId::novo(olt),
         pon: pon.map(|(r, sr, s, p)| PonRef::new(r, sr, s, p)),
@@ -245,7 +470,7 @@ fn onus_de(ne: &Ne, olt: &str, pon: Option<(u8, u8, u8, u8)>, filtro: Option<Str
         page: Page { offset: 0, limit },
         ordenar_por: ordem,
     };
-    match bloquear(ne.transporte.exec(cmd)).map_err(|e| e.to_string())? {
+    match bloquear(t.exec(cmd)).map_err(|e| e.to_string())? {
         CanonicalResult::Onus { itens, total } => {
             let sem_hora = itens.iter().filter(|o| o.ultima_queda.is_none()).count();
             Ok(PaginaOnusDto {
@@ -254,7 +479,7 @@ fn onus_de(ne: &Ne, olt: &str, pon: Option<(u8, u8, u8, u8)>, filtro: Option<Str
                 aviso: (sem_hora > 0 && !itens.is_empty()).then(|| {
                     format!("{sem_hora} ONU(s) sem hora de queda informada pelo NE")
                 }),
-                modulo: ne.transporte.module().tag().to_string(),
+                modulo: ne.modulo(),
             })
         }
         outro => Err(format!("list_onus devolveu {}", outro.tipo())),
@@ -264,25 +489,15 @@ fn onus_de(ne: &Ne, olt: &str, pon: Option<(u8, u8, u8, u8)>, filtro: Option<Str
 // ---------- lógica (pura em relação ao Tauri — é o que os testes exercitam) ----------
 
 pub fn fontes_de(app: &Aplicacao) -> Vec<FonteDto> {
-    app.nes
-        .iter()
-        .map(|ne| FonteDto {
-            id: ne.fonte.as_str().to_string(),
-            rotulo: ne.rotulo.clone(),
-            perfil: ne.perfil.clone(),
-            modelo: ne.modelo.clone(),
-            host: ne.transporte.fontes[0].host.clone(),
-            protocolo: ne.transporte.fontes[0].protocolo.clone(),
-            modulo: ne.transporte.module().tag().to_string(),
-        })
-        .collect()
+    app.nes().iter().map(|ne| fonte_dto(ne)).collect()
 }
 
 pub fn olts_de(app: &Aplicacao, fonte: &str) -> Result<Vec<OltDto>, String> {
     let ne = app.ne(fonte)?;
+    let t = ne.transporte()?;
     // `list_olts` não pagina no contrato: devolve as OLTs da fonte (§1.3).
-    match bloquear(ne.transporte.exec(CanonicalCmd::ListOlts { source: SourceId::novo(fonte) }))
-    .map_err(|e| e.to_string())?
+    match bloquear(t.exec(CanonicalCmd::ListOlts { source: SourceId::novo(fonte) }))
+        .map_err(|e| e.to_string())?
     {
         CanonicalResult::Olts(itens) => Ok(itens
             .iter()
@@ -293,7 +508,7 @@ pub fn olts_de(app: &Aplicacao, fonte: &str) -> Result<Vec<OltDto>, String> {
                 ip: o.ip.clone(),
                 sw_version: o.sw_version.clone(),
                 slots: o.slots,
-                uptime_dias: o.uptime_s / 86_400,
+                uptime_dias: (o.uptime_s > 0).then(|| o.uptime_s / 86_400),
                 temperatura_c: o.temperatura_c,
             })
             .collect()),
@@ -303,7 +518,8 @@ pub fn olts_de(app: &Aplicacao, fonte: &str) -> Result<Vec<OltDto>, String> {
 
 pub fn pons_de(app: &Aplicacao, fonte: &str, olt: &str) -> Result<Vec<PonDto>, String> {
     let ne = app.ne(fonte)?;
-    match bloquear(ne.transporte.exec(CanonicalCmd::ListPonPorts { olt: OltId::novo(olt) }))
+    let t = ne.transporte()?;
+    match bloquear(t.exec(CanonicalCmd::ListPonPorts { olt: OltId::novo(olt) }))
         .map_err(|e| e.to_string())?
     {
         CanonicalResult::PonPorts(itens) => Ok(itens
@@ -340,8 +556,9 @@ pub struct OltDetalheDto {
     pub ip: String,
     pub sw_version: String,
     pub slots: u16,
-    pub uptime_dias: u64,
-    pub uptime_horas: u64,
+    /// `None` = o NE não informou uptime (não é zero!).
+    pub uptime_dias: Option<u64>,
+    pub uptime_horas: Option<u64>,
     /// `None` = o NE não informou temperatura (não é zero!).
     pub temperatura_c: Option<i16>,
     /// `None` = a contagem de PONs não pôde ser lida agora (a tela diz isso, não mostra "0").
@@ -352,11 +569,12 @@ pub fn detalhe_olt_de(app: &Aplicacao, fonte: &str, olt: &str) -> Result<OltDeta
     let ne = app.ne(fonte)?;
     // Pedir detalhe de uma OLT que esta fonte não serve é erro de digitação, não "dado vazio":
     // falhar alto aqui evita a tela mostrar uma OLT em branco como se o NE não soubesse responder.
-    if !ne.transporte.olts.iter().any(|o| o.id.as_str() == olt) {
+    if !ne.olt_ids.iter().any(|o| o.as_str() == olt) {
         return Err(format!("a fonte {fonte} não serve a OLT {olt}"));
     }
+    let t = ne.transporte()?;
 
-    let detalhe = match bloquear(ne.transporte.exec(CanonicalCmd::GetOltInfo { olt: OltId::novo(olt) }))
+    let detalhe = match bloquear(t.exec(CanonicalCmd::GetOltInfo { olt: OltId::novo(olt) }))
         .map_err(|e| e.to_string())?
     {
         CanonicalResult::Olt(o) => OltDetalheDto {
@@ -368,15 +586,15 @@ pub fn detalhe_olt_de(app: &Aplicacao, fonte: &str, olt: &str) -> Result<OltDeta
             ip: o.ip.clone(),
             sw_version: o.sw_version.clone(),
             slots: o.slots,
-            uptime_dias: o.uptime_s / 86_400,
-            uptime_horas: o.uptime_s / 3_600,
+            uptime_dias: (o.uptime_s > 0).then(|| o.uptime_s / 86_400),
+            uptime_horas: (o.uptime_s > 0).then(|| o.uptime_s / 3_600),
             temperatura_c: o.temperatura_c,
             pons: None,
         },
         outro => return Err(format!("get_olt_info devolveu {}", outro.tipo())),
     };
 
-    let pons = match bloquear(ne.transporte.exec(CanonicalCmd::ListPonPorts { olt: OltId::novo(olt) })) {
+    let pons = match bloquear(t.exec(CanonicalCmd::ListPonPorts { olt: OltId::novo(olt) })) {
         Ok(CanonicalResult::PonPorts(itens)) => Some(itens.len()),
         _ => None,
     };
@@ -390,7 +608,8 @@ pub fn detalhe_olt_de(app: &Aplicacao, fonte: &str, olt: &str) -> Result<OltDeta
 /// carregada: buscar por id é o caminho canônico (§1.3), não um truque de UI.
 pub fn onu_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<OnuDto, String> {
     let ne = app.ne(fonte)?;
-    match bloquear(ne.transporte.exec(CanonicalCmd::GetOnu { onu: OnuId::novo(onu) }))
+    let t = ne.transporte()?;
+    match bloquear(t.exec(CanonicalCmd::GetOnu { onu: OnuId::novo(onu) }))
         .map_err(|e| e.to_string())?
     {
         CanonicalResult::Onu(o) => Ok(onu_dto(&o)),
@@ -406,7 +625,8 @@ pub fn onus_da_pon(
     filtro: Option<String>,
     ordem: OrdemOnu,
 ) -> Result<PaginaOnusDto, String> {
-    onus_de(app.ne(fonte)?, olt, pon, filtro, 4096, ordem)
+    let ne = app.ne(fonte)?;
+    onus_de(&ne, olt, pon, filtro, 4096, ordem)
 }
 
 pub fn busca_de(
@@ -416,6 +636,7 @@ pub fn busca_de(
     valor: &str,
 ) -> Result<BuscaDto, String> {
     let ne = app.ne(fonte)?;
+    let t = ne.transporte()?;
     let crit = match criterio {
         "alias" => CriterioBusca::Alias,
         "vlan" => CriterioBusca::Vlan,
@@ -427,13 +648,13 @@ pub fn busca_de(
         valor: valor.to_string(),
     };
 
-    match bloquear(ne.transporte.exec(cmd)) {
+    match bloquear(t.exec(cmd)) {
         Ok(CanonicalResult::Onu(o)) => Ok(BuscaDto {
             criterio: criterio.into(),
             valor: valor.into(),
             itens: vec![onu_dto(&o)],
             aviso: None,
-            modulo: ne.transporte.module().tag().to_string(),
+            modulo: ne.modulo(),
         }),
         Ok(CanonicalResult::Onus { itens, .. }) => Ok(BuscaDto {
             criterio: criterio.into(),
@@ -443,7 +664,7 @@ pub fn busca_de(
                 itens.len()
             )),
             itens: itens.iter().map(onu_dto).collect(),
-            modulo: ne.transporte.module().tag().to_string(),
+            modulo: ne.modulo(),
         }),
         Ok(outro) => Err(format!("busca devolveu {}", outro.tipo())),
         // "não achei" e "não existe nesta fase" são coisas diferentes para o operador.
@@ -452,6 +673,9 @@ pub fn busca_de(
 }
 
 /// O caso de uso âncora (§7.4): ONUs da PON agrupadas por janela de queda.
+///
+/// **Só para fonte de fixture/mock.** Com NE ao vivo a operação é recusada: o NE não informa
+/// hora de queda (medido 23/12/2026) e a análise saiu da v1 operacional.
 pub fn massiva_de(
     app: &Aplicacao,
     fonte: &str,
@@ -463,6 +687,14 @@ pub fn massiva_de(
     janela_min: Option<i64>,
 ) -> Result<MassivaDto, String> {
     let ne = app.ne(fonte)?;
+    if ao_vivo(&ne) {
+        return Err(
+            "análise de massiva por hora de queda não é suportada no NE ao vivo (v1 é leitura;\
+             o NE não informa hora de queda)"
+                .to_string(),
+        );
+    }
+    let t = ne.transporte()?;
     let janela = janela_min.unwrap_or(JANELA_PADRAO_MIN).clamp(1, 240);
     let cmd = CanonicalCmd::ListOnus {
         olt: OltId::novo(olt),
@@ -473,7 +705,7 @@ pub fn massiva_de(
         ordenar_por: OrdemOnu::UltimaQueda,
     };
     // As ONUs vêm do transporte (estado real inclusive); nada é reconstruído à mão.
-    let onus = match bloquear(ne.transporte.exec(cmd)).map_err(|e| e.to_string())? {
+    let onus = match bloquear(t.exec(cmd)).map_err(|e| e.to_string())? {
         CanonicalResult::Onus { itens, .. } => itens,
         outro => return Err(format!("list_onus devolveu {}", outro.tipo())),
     };
@@ -507,7 +739,7 @@ pub fn massiva_de(
                     .collect(),
             })
             .collect(),
-        modulo: ne.transporte.module().tag().to_string(),
+        modulo: ne.modulo(),
     })
 }
 
@@ -529,8 +761,9 @@ pub fn alarmes_de(
     filtro: Option<String>,
 ) -> Result<Vec<AlarmeDto>, String> {
     let ne = app.ne(fonte)?;
+    let t = ne.transporte()?;
     let cmd = CanonicalCmd::ListAlarms { source: SourceId::novo(fonte), filtro };
-    match bloquear(ne.transporte.exec(cmd)).map_err(|e| e.to_string())? {
+    match bloquear(t.exec(cmd)).map_err(|e| e.to_string())? {
         CanonicalResult::Alarms(itens) => Ok(itens
             .iter()
             .map(|a| AlarmeDto {
@@ -641,8 +874,20 @@ pub fn previa_escrita_de(app: &Aplicacao, entrada: PedidoEntrada) -> Result<Prev
     let pedido = pedido_de(entrada)?;
     // Recusar aqui (ONU inexistente) evita emissão de token para alvo fantasma.
     let ne = app.ne_por_olt(&pedido.olt)?;
-    if !pedido.onu.is_empty() && !ne.transporte.onus.iter().any(|o| o.id.as_str() == pedido.onu) {
-        return Err(format!("ONU inexistente nesta fonte: {}", pedido.onu));
+    if ao_vivo(&ne) {
+        return Err(
+            "escrita está desligada nesta versão para NE ao vivo — a v1 operacional é leitura"
+                .to_string(),
+        );
+    }
+    if !pedido.onu.is_empty() {
+        // A existência da ONU é conferida pelo caminho canônico (`get_onu`), não pelo mock.
+        let t = ne.transporte()?;
+        match bloquear(t.exec(CanonicalCmd::GetOnu { onu: OnuId::novo(pedido.onu.clone()) })) {
+            Ok(CanonicalResult::Onu(_)) => {}
+            Ok(outro) => return Err(format!("get_onu devolveu {}", outro.tipo())),
+            Err(e) => return Err(format!("ONU inexistente nesta fonte: {} ({e})", pedido.onu)),
+        }
     }
     let token = app.guarda.previa(pedido.clone()).map_err(|e| e.to_string())?;
     Ok(PreviaDto {
@@ -683,8 +928,14 @@ pub fn confirmar_escrita_de(app: &Aplicacao, token: &str) -> Result<ConfirmacaoD
             return Err(e);
         }
     };
+    if ao_vivo(&ne) {
+        return Err("escrita está desligada nesta versão para NE ao vivo".to_string());
+    }
 
-    let resultado = bloquear(ne.transporte.exec(pedido.comando()));
+    let resultado = match ne.transporte() {
+        Ok(t) => bloquear(t.exec(pedido.comando())),
+        Err(e) => Err(gpon_transport::TransportError::Rede { mensagem: e }),
+    };
 
     match resultado {
         Ok(CanonicalResult::Ack(ack)) => {
@@ -747,10 +998,10 @@ pub fn auditoria_recente_de(app: &Aplicacao, n: usize) -> Vec<AuditoriaDto> {
 
 /// Estado do cofre por fonte: existe credencial? **Não** cria nada ao abrir o app.
 pub fn cofre_estado_de(app: &Aplicacao) -> Vec<CofreDto> {
-    app.nes
+    app.nes()
         .iter()
         .map(|ne| {
-            let referencia = ne.transporte.fontes[0].credencial_ref.clone();
+            let referencia = ne.credencial_ref.clone();
             let existe = app.cofre.existe(&referencia);
             let aviso = match app.cofre.ler(&referencia) {
                 Err(gpon_cofre::ErroCofre::FalhaDoSistema { motivo, .. }) => Some(motivo),
@@ -764,153 +1015,47 @@ pub fn cofre_estado_de(app: &Aplicacao) -> Vec<CofreDto> {
 /// Gravação explícita (a UI chama só por ação do operador). Nunca em arquivo, nunca em log.
 pub fn cofre_gravar_de(app: &Aplicacao, referencia: &str, segredo: &str) -> Result<(), String> {
     app.cofre
-        .guardar(referencia, &Segredo::novo(segredo))
+        .guardar(referencia, &gpon_cofre::Segredo::novo(segredo))
         .map_err(|e| e.to_string())
-}
-
-// ---------- comandos Tauri (só tradução; nenhuma regra mora aqui) ----------
-
-#[tauri::command]
-pub fn fontes(app: tauri::State<'_, Aplicacao>) -> Vec<FonteDto> {
-    fontes_de(&app)
-}
-
-#[tauri::command]
-pub fn listar_olts(app: tauri::State<'_, Aplicacao>, fonte: String) -> Result<Vec<OltDto>, String> {
-    olts_de(&*app, &fonte)
-}
-
-#[tauri::command]
-pub fn listar_pons(
-    app: tauri::State<'_, Aplicacao>,
-    fonte: String,
-    olt: String,
-) -> Result<Vec<PonDto>, String> {
-    pons_de(&*app, &fonte, &olt)
-}
-
-#[tauri::command]
-pub fn detalhe_onu(
-    app: tauri::State<'_, Aplicacao>,
-    fonte: String,
-    onu: String,
-) -> Result<OnuDto, String> {
-    onu_de(&*app, &fonte, &onu)
-}
-
-#[tauri::command]
-pub fn detalhe_olt(
-    app: tauri::State<'_, Aplicacao>,
-    fonte: String,
-    olt: String,
-) -> Result<OltDetalheDto, String> {
-    detalhe_olt_de(&*app, &fonte, &olt)
-}
-
-#[tauri::command]
-pub fn listar_onus(
-    app: tauri::State<'_, Aplicacao>,
-    fonte: String,
-    olt: String,
-    rack: Option<u8>,
-    subrack: Option<u8>,
-    slot: Option<u8>,
-    porta: Option<u8>,
-    filtro: Option<String>,
-    ordem: Option<String>,
-) -> Result<PaginaOnusDto, String> {
-    let pon = match (rack, subrack, slot, porta) {
-        (Some(r), Some(sr), Some(s), Some(p)) => Some((r, sr, s, p)),
-        _ => None,
-    };
-    let ordem = match ordem.as_deref() {
-        Some("ultima_queda") => OrdemOnu::UltimaQueda,
-        _ => OrdemOnu::Sn,
-    };
-    onus_da_pon(&*app, &fonte, &olt, pon, filtro, ordem)
-}
-
-#[tauri::command]
-pub fn buscar_onu(
-    app: tauri::State<'_, Aplicacao>,
-    fonte: String,
-    criterio: String,
-    valor: String,
-) -> Result<BuscaDto, String> {
-    busca_de(&*app, &fonte, &criterio, &valor)
-}
-
-#[tauri::command]
-pub fn massiva(
-    app: tauri::State<'_, Aplicacao>,
-    fonte: String,
-    olt: String,
-    rack: u8,
-    subrack: u8,
-    slot: u8,
-    porta: u8,
-    janela_min: Option<i64>,
-) -> Result<MassivaDto, String> {
-    massiva_de(&*app, &fonte, &olt, rack, subrack, slot, porta, janela_min)
-}
-
-#[tauri::command]
-pub fn listar_alarmes(
-    app: tauri::State<'_, Aplicacao>,
-    fonte: String,
-    filtro: Option<String>,
-) -> Result<Vec<AlarmeDto>, String> {
-    alarmes_de(&*app, &fonte, filtro)
-}
-
-#[tauri::command]
-pub fn previa_escrita(
-    app: tauri::State<'_, Aplicacao>,
-    pedido: PedidoEntrada,
-) -> Result<PreviaDto, String> {
-    previa_escrita_de(&*app, pedido)
-}
-
-#[tauri::command]
-pub fn confirmar_escrita(
-    app: tauri::State<'_, Aplicacao>,
-    token: String,
-) -> Result<ConfirmacaoDto, String> {
-    confirmar_escrita_de(&*app, &token)
-}
-
-#[tauri::command]
-pub fn auditoria_recente(app: tauri::State<'_, Aplicacao>, n: Option<usize>) -> Vec<AuditoriaDto> {
-    auditoria_recente_de(&*app, n.unwrap_or(50))
-}
-
-#[tauri::command]
-pub fn cofre_estado(app: tauri::State<'_, Aplicacao>) -> Vec<CofreDto> {
-    cofre_estado_de(&*app)
-}
-
-#[tauri::command]
-pub fn cofre_gravar(
-    app: tauri::State<'_, Aplicacao>,
-    referencia: String,
-    segredo: String,
-) -> Result<(), String> {
-    cofre_gravar_de(&*app, &referencia, &segredo)
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
+    use gpon_cofre::CofreEmMemoria;
+    use gpon_domain::ops::Module;
+    use gpon_tl1::ReplayTransport;
+
+    const RTRV_ONT: &str = include_str!("../../tl1/tests/fixtures/rtrv_ont.txt");
 
     fn app() -> Aplicacao {
-        Aplicacao::carregar()
+        Aplicacao::carregar(Box::new(CofreEmMemoria::novo()))
+    }
+
+    /// Fonte ao vivo de teste: transporte de replay (sem rede) marcada como real.
+    fn ne_ao_vivo() -> Arc<Ne> {
+        let transporte = ReplayTransport::novo(Module::A, RTRV_ONT);
+        Arc::new(Ne {
+            fonte: SourceId::novo("ne-teste"),
+            rotulo: "NE teste".into(),
+            perfil: "nokia-7360-cli".into(),
+            modelo: "7360 ISAM FX-8".into(),
+            host: "10.0.0.11".into(),
+            protocolo: "telnet 23 + 1023".into(),
+            credencial_ref: "cofre://nokia-cli/ne-teste/cli".into(),
+            olt_ids: vec![OltId::novo("olt-7360-teste")],
+            ao_vivo: true,
+            config: None,
+            transporte: Some(Box::new(transporte)),
+            motivo_sem_sessao: None,
+        })
     }
 
     #[test]
     fn detalhe_da_olt_traz_o_que_a_lista_nao_traz() {
         let app = app();
-        let fonte = app.nes[0].fonte.as_str().to_string();
-        let olt = app.nes[0].transporte.olts[0].id.as_str().to_string();
+        let fonte = app.nes()[0].fonte.as_str().to_string();
+        let olt = app.nes()[0].olt_ids[0].as_str().to_string();
 
         let lista = olts_de(&app, &fonte).expect("listar OLTs");
         let detalhe = detalhe_olt_de(&app, &fonte, &olt).expect("detalhe da OLT");
@@ -922,7 +1067,7 @@ mod testes {
         assert_eq!(detalhe.modelo, lista[0].modelo);
         assert_eq!(detalhe.ip, lista[0].ip);
         // Uptime em dias e em horas vêm do MESMO segundo do NE: não podem divergir.
-        assert_eq!(detalhe.uptime_dias * 24, detalhe.uptime_horas);
+        assert_eq!(detalhe.uptime_dias, detalhe.uptime_horas.map(|h| h / 24));
         // A contagem de PONs é de `list_pon_ports`, não campo inventado no detalhe.
         assert_eq!(detalhe.pons, Some(pons_de(&app, &fonte, &olt).expect("listar PONs").len()));
     }
@@ -930,8 +1075,9 @@ mod testes {
     #[test]
     fn detalhe_de_olt_de_outra_fonte_falha_alto() {
         let app = app();
-        let fonte_a = app.nes[0].fonte.as_str().to_string();
-        let olt_b = app.nes[1].transporte.olts[0].id.as_str().to_string();
+        let nes = app.nes();
+        let fonte_a = nes[0].fonte.as_str().to_string();
+        let olt_b = nes[1].olt_ids[0].as_str().to_string();
 
         let erro = detalhe_olt_de(&app, &fonte_a, &olt_b).expect_err("deveria recusar");
         assert!(
@@ -943,27 +1089,99 @@ mod testes {
     #[test]
     fn detalhe_com_fonte_desconhecida_falha_alto() {
         let app = app();
-        let olt = app.nes[0].transporte.olts[0].id.as_str().to_string();
+        let olt = app.nes()[0].olt_ids[0].as_str().to_string();
 
         let erro = detalhe_olt_de(&app, "fonte-que-nao-existe", &olt).expect_err("deveria recusar");
         assert!(erro.contains("fonte desconhecida"), "mensagem: {erro}");
     }
 
     #[test]
-    fn as_duas_familias_respondem_o_detalhe() {
-        // O mock tem dois perfis (MA5800 e MA5600T): o detalhe não pode funcionar só num deles.
+    fn as_tres_familias_respondem_o_detalhe() {
+        // Mock tem três perfis (nokia-7360 piloto A + MA5800 + MA5600T): o detalhe não pode
+        // funcionar só num deles.
         let app = app();
-        assert_eq!(app.nes.len(), 2, "esperava dois perfis de fixture");
+        assert_eq!(app.nes().len(), 3, "esperava três perfis de fixture");
 
         let mut modelos = Vec::new();
-        for ne in &app.nes {
+        for ne in app.nes() {
             let fonte = ne.fonte.as_str().to_string();
-            let olt = ne.transporte.olts[0].id.as_str().to_string();
+            let olt = ne.olt_ids[0].as_str().to_string();
             let d = detalhe_olt_de(&app, &fonte, &olt).expect("detalhe em cada perfil");
             modelos.push(d.modelo.clone());
         }
         modelos.sort();
         modelos.dedup();
-        assert_eq!(modelos.len(), 2, "os dois perfis devolveram o mesmo modelo: {modelos:?}");
+        assert_eq!(modelos.len(), 3, "os três perfis devolveram o mesmo modelo: {modelos:?}");
+    }
+
+    #[test]
+    fn escrita_e_massiva_recusadas_no_ne_ao_vivo() {
+        let app = app();
+        app.nes.write().unwrap().push(ne_ao_vivo());
+        let ne = app.ne("ne-teste").unwrap();
+
+        let e = previa_escrita_de(
+            &app,
+            PedidoEntrada {
+                tipo: "reset".into(),
+                olt: "olt-7360-teste".into(),
+                rack: 1,
+                subrack: 1,
+                slot: 1,
+                porta: 1,
+                onu: "ont-1-1-5-16-5".into(),
+                sn: "ALCL00000000".into(),
+                nome: String::new(),
+                atual: String::new(),
+                novo: String::new(),
+                modo: None,
+                perfil: None,
+            },
+        )
+        .expect_err("escrita desligada no NE ao vivo");
+        assert!(e.contains("desligada"), "{e}");
+        assert_eq!(app.guarda.pendentes(), 0, "nenhum token emitido");
+
+        let m = massiva_de(&app, ne.fonte.as_str(), ne.olt_ids[0].as_str(), 1, 1, 1, 1, None)
+            .expect_err("massiva saiu da v1 no NE ao vivo");
+        assert!(m.contains("massiva"), "{m}");
+    }
+
+    #[test]
+    fn fonte_sem_sessao_explica_o_motivo() {
+        let app = app();
+        let cfg = ConfigAoVivo {
+            id: "ne-caido".into(),
+            rotulo: "NE caído".into(),
+            host: "10.0.0.99".into(),
+            olt_id: "olt-7360-caido".into(),
+            olt_modelo: "7360 ISAM FX-8".into(),
+            cli_usuario: "isadmin".into(),
+            tl1_usuario: None,
+        };
+        app.nes
+            .write()
+            .unwrap()
+            .push(Arc::new(ao_vivo::ne_sem_sessao(&cfg, "conexão recusada".into())));
+
+        let dto = fontes_de(&app)
+            .into_iter()
+            .find(|f| f.id == "ne-caido")
+            .expect("fonte cadastrada aparece");
+        assert!(dto.ao_vivo && !dto.conectada);
+        assert_eq!(dto.motivo.as_deref(), Some("conexão recusada"));
+
+        let e = olts_de(&app, "ne-caido").expect_err("sem sessão não lista");
+        assert!(e.contains("sem sessão") && e.contains("conexão recusada"), "{e}");
+    }
+
+    #[test]
+    fn fonte_ao_vivo_aparece_com_modulo_a_e_flag() {
+        let app = app();
+        app.nes.write().unwrap().push(ne_ao_vivo());
+        let f = fontes_de(&app).into_iter().find(|f| f.id == "ne-teste").unwrap();
+        assert_eq!(f.modulo, "A");
+        assert!(f.ao_vivo);
+        assert!(f.conectada);
     }
 }

@@ -4,6 +4,7 @@
 //! - [`sessao`]: login telnet 23 dirigido por prompt, paging e a regra R1 (`comando_permitido`).
 //! - [`transport`]: [`transport::CliTransport`] — o `Transport` canônico sobre a CLI.
 
+pub mod adaptador;
 pub mod parse;
 pub mod sessao;
 pub mod transport;

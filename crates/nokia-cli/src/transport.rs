@@ -11,11 +11,19 @@
 use crate::parse::{self, OntXml};
 use crate::sessao::{ErroCli, SessaoCli};
 use gpon_domain::ops::Module;
-use gpon_transport::cmd::{CanonicalCmd, OrdemOnu, Page, PonRef, SegmentoOnu};
+use gpon_transport::cmd::{CanonicalCmd, OrdemOnu, PonRef, SegmentoOnu};
 use gpon_transport::error::TransportError;
 use gpon_transport::cmd::ProfileKind;
-use gpon_transport::result::{CanonicalResult, Olt, Onu, OnuEstado, Profile, Source};
+use gpon_transport::result::{CanonicalResult, Olt, Onu, OnuEstado, PonPort, Profile, Source, Tecnologia};
 use gpon_transport::{BoxFuture, OltId, SourceId, Transport};
+
+/// Quantas portas PON cada placa `fglt-b` expõe, por rack/subrack.
+///
+/// Medido indiretamente, com duas fontes de disco: o LLD do 7360 FX (v15) configura
+/// `configure pon interface 1/1/w/[1...16]` e as fixtures de 23/12/2026 têm `PON-1-1-5-16`
+/// (slot 5, porta 16). O NE não tem comando medido que liste as portas PON — por isso a
+/// lista sai da tabela de slots (`show equipment slot`) + este número, não de um comando novo.
+pub const PON_POR_SLOT: u8 = 16;
 
 /// Identidade da OLT que está atrás da sessão (vem do cadastro / do AMS, não do NE).
 #[derive(Debug, Clone)]
@@ -58,7 +66,45 @@ impl CliTransport {
         TransportError::NaoSuportado { modulo: self.module().tag().to_string(), operacao }
     }
 
-    fn executar(&self, cmd: &CanonicalCmd) -> Result<CanonicalResult, TransportError> {
+    /// A OLT do cadastro. O NE não expõe identidade completa (serial, uptime, temperatura
+    /// ficam vazios e a tela diz "não informado pelo NE" — nada é inventado).
+    fn olt(&self) -> Olt {
+        Olt {
+            id: self.cfg.olt.clone(),
+            fonte: self.cfg.fonte.clone(),
+            vendor: self.cfg.vendor.clone(),
+            modelo: self.cfg.modelo.clone(),
+            serial: String::new(),
+            ip: self.cfg.host.clone(),
+            sw_version: self.cfg.sw_version.clone(),
+            uptime_s: 0,
+            slots: 0,
+            temperatura_c: None,
+        }
+    }
+
+    /// Portas PON a partir da tabela de slots: cada `lt:<rack>/<subrack>/<slot>` com `fglt-b`
+    /// disponível expõe [`PON_POR_SLOT`] portas. `split_ratio`/`onus` ficam `0` = "o NE não
+    /// informou agora" — contar ONU por PON exigiria uma consulta por PON (R1).
+    fn pons_dos_slots(&self, slots: &[parse::Slot]) -> Vec<PonPort> {
+        let mut out = Vec::new();
+        for s in slots.iter().filter(|s| s.tipo == "fglt-b" && s.disponivel) {
+            let Some((rack, subrack, slot)) = posicao_do_slot(&s.slot) else { continue };
+            for porta in 1..=PON_POR_SLOT {
+                out.push(PonPort {
+                    olt: self.cfg.olt.clone(),
+                    pon: PonRef::new(rack, subrack, slot, porta),
+                    tecnologia: Tecnologia::Gpon,
+                    admin_up: s.habilitado,
+                    split_ratio: 0,
+                    onus: 0,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn executar(&self, cmd: &CanonicalCmd) -> Result<CanonicalResult, TransportError> {
         let mut sessao = self.sessao.lock().map_err(|_| TransportError::RespostaInvalida {
             esperado: "sessão de CLI livre",
             recebido: "mutex envenenado".into(),
@@ -73,28 +119,31 @@ impl CliTransport {
                 credencial_ref: "cofre://nokia-cli".into(),
             }])),
 
+            CanonicalCmd::ListOlts { .. } => {
+                // O NE não tem listagem de OLT (evidência P em A): a fonte é UM NE cadastrado.
+                // Devolver o cadastro é o que o contrato pede — inventar comando seria pior.
+                Ok(CanonicalResult::Olts(vec![self.olt()]))
+            }
+
             CanonicalCmd::GetOltInfo { .. } => {
                 let texto = sessao.executar("show equipment slot").map_err(|e| self.de_cli(e))?;
                 let slots = parse::parse_slots(&texto);
-                Ok(CanonicalResult::Olt(Olt {
-                    id: self.cfg.olt.clone(),
-                    fonte: self.cfg.fonte.clone(),
-                    vendor: self.cfg.vendor.clone(),
-                    modelo: self.cfg.modelo.clone(),
-                    serial: String::new(),
-                    ip: self.cfg.host.clone(),
-                    sw_version: self.cfg.sw_version.clone(),
-                    uptime_s: 0,
-                    slots: slots.len() as u16,
-                    temperatura_c: None,
-                }))
+                Ok(CanonicalResult::Olt(Olt { slots: slots.len() as u16, ..self.olt() }))
+            }
+
+            CanonicalCmd::ListPonPorts { .. } => {
+                let texto = sessao.executar("show equipment slot").map_err(|e| self.de_cli(e))?;
+                Ok(CanonicalResult::PonPorts(self.pons_dos_slots(&parse::parse_slots(&texto))))
             }
 
             CanonicalCmd::ListOnus { pon, filtro, segmento, page, ordenar_por, .. } => {
                 let Some(pon) = pon else {
                     return Err(self.erro("list_onus"));
                 };
-                let comando = format!("show equipment ont status pon 1/1/{}/{} xml", pon.slot, pon.porta);
+                let comando = format!(
+                    "show equipment ont status pon {}/{}/{}/{} xml",
+                    pon.rack, pon.subrack, pon.slot, pon.porta
+                );
                 let texto = sessao.executar(&comando).map_err(|e| self.de_cli(e))?;
                 let onts = parse::parse_onts_xml(&texto).map_err(|e| {
                     TransportError::RespostaInvalida {
@@ -198,6 +247,19 @@ fn pon_tuple(p: PonRef) -> Option<(u8, u8, u8, u8)> {
     Some((p.rack, p.subrack, p.slot, p.porta))
 }
 
+/// `lt:1/1/5` → `(1, 1, 5)`. Placa que não é `lt` (controladora, fant-f, vlt) não tem PON.
+fn posicao_do_slot(slot: &str) -> Option<(u8, u8, u8)> {
+    let (tipo, pos) = slot.split_once(':')?;
+    if tipo != "lt" {
+        return None;
+    }
+    let n: Vec<u8> = pos.split('/').filter_map(|x| x.parse().ok()).collect();
+    match n.as_slice() {
+        [r, sr, s] => Some((*r, *sr, *s)),
+        _ => None,
+    }
+}
+
 impl Transport for CliTransport {
     fn module(&self) -> Module {
         Module::A
@@ -241,7 +303,7 @@ mod tests {
             pon: Some(PonRef::new(1, 1, 1, 1)),
             filtro: None,
             segmento: SegmentoOnu::Todas,
-            page: Page::primeira(100),
+            page: gpon_transport::Page::primeira(100),
             ordenar_por: OrdemOnu::Sn,
         }))
         .expect("list_onus");
@@ -265,7 +327,7 @@ mod tests {
             pon: None,
             filtro: None,
             segmento: SegmentoOnu::Todas,
-            page: Page::primeira(100),
+            page: gpon_transport::Page::primeira(100),
             ordenar_por: OrdemOnu::Sn,
         }))
         .expect_err("sem pon o adaptador não varre");

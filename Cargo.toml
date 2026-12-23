@@ -5,6 +5,7 @@ members = [
     "crates/transport",
     "crates/tl1",
     "crates/nokia-cli",
+    "crates/app",
     "crates/cofre",
     "crates/mock-ne-nokia",
     "src-tauri",

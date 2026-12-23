@@ -1,0 +1,164 @@
+//! Comandos Tauri — **só tradução** de `#[tauri::command]` para as funções de `gpon-app`.
+//!
+//! Nenhuma regra mora aqui: se um número ou uma validação aparecer neste arquivo, ela está no
+//! lugar errado (o núcleo é `crates/app`, que roda em teste sem Tauri).
+
+use gpon_app::ao_vivo::FonteAoVivoEntrada;
+use gpon_app::ne::{
+    self, Aplicacao, AlarmeDto, AuditoriaDto, BuscaDto, CofreDto, ConfirmacaoDto, FonteDto,
+    MassivaDto, OltDetalheDto, OltDto, OnuDto, PaginaOnusDto, PedidoEntrada, PonDto, PreviaDto,
+};
+use gpon_transport::OrdemOnu;
+
+#[tauri::command]
+pub fn fontes(app: tauri::State<'_, Aplicacao>) -> Vec<FonteDto> {
+    ne::fontes_de(&app)
+}
+
+#[tauri::command]
+pub fn listar_olts(app: tauri::State<'_, Aplicacao>, fonte: String) -> Result<Vec<OltDto>, String> {
+    ne::olts_de(&*app, &fonte)
+}
+
+#[tauri::command]
+pub fn listar_pons(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    olt: String,
+) -> Result<Vec<PonDto>, String> {
+    ne::pons_de(&*app, &fonte, &olt)
+}
+
+#[tauri::command]
+pub fn detalhe_onu(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    onu: String,
+) -> Result<OnuDto, String> {
+    ne::onu_de(&*app, &fonte, &onu)
+}
+
+#[tauri::command]
+pub fn detalhe_olt(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    olt: String,
+) -> Result<OltDetalheDto, String> {
+    ne::detalhe_olt_de(&*app, &fonte, &olt)
+}
+
+#[tauri::command]
+pub fn listar_onus(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    olt: String,
+    rack: Option<u8>,
+    subrack: Option<u8>,
+    slot: Option<u8>,
+    porta: Option<u8>,
+    filtro: Option<String>,
+    ordem: Option<String>,
+) -> Result<PaginaOnusDto, String> {
+    let pon = match (rack, subrack, slot, porta) {
+        (Some(r), Some(sr), Some(s), Some(p)) => Some((r, sr, s, p)),
+        _ => None,
+    };
+    let ordem = match ordem.as_deref() {
+        Some("ultima_queda") => OrdemOnu::UltimaQueda,
+        _ => OrdemOnu::Sn,
+    };
+    ne::onus_da_pon(&*app, &fonte, &olt, pon, filtro, ordem)
+}
+
+#[tauri::command]
+pub fn buscar_onu(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    criterio: String,
+    valor: String,
+) -> Result<BuscaDto, String> {
+    ne::busca_de(&*app, &fonte, &criterio, &valor)
+}
+
+#[tauri::command]
+pub fn massiva(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    olt: String,
+    rack: u8,
+    subrack: u8,
+    slot: u8,
+    porta: u8,
+    janela_min: Option<i64>,
+) -> Result<MassivaDto, String> {
+    ne::massiva_de(&*app, &fonte, &olt, rack, subrack, slot, porta, janela_min)
+}
+
+#[tauri::command]
+pub fn listar_alarmes(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    filtro: Option<String>,
+) -> Result<Vec<AlarmeDto>, String> {
+    ne::alarmes_de(&*app, &fonte, filtro)
+}
+
+#[tauri::command]
+pub fn previa_escrita(
+    app: tauri::State<'_, Aplicacao>,
+    pedido: PedidoEntrada,
+) -> Result<PreviaDto, String> {
+    ne::previa_escrita_de(&*app, pedido)
+}
+
+#[tauri::command]
+pub fn confirmar_escrita(
+    app: tauri::State<'_, Aplicacao>,
+    token: String,
+) -> Result<ConfirmacaoDto, String> {
+    ne::confirmar_escrita_de(&*app, &token)
+}
+
+#[tauri::command]
+pub fn auditoria_recente(app: tauri::State<'_, Aplicacao>, n: Option<usize>) -> Vec<AuditoriaDto> {
+    ne::auditoria_recente_de(&*app, n.unwrap_or(50))
+}
+
+#[tauri::command]
+pub fn cofre_estado(app: tauri::State<'_, Aplicacao>) -> Vec<CofreDto> {
+    ne::cofre_estado_de(&*app)
+}
+
+#[tauri::command]
+pub fn cofre_gravar(
+    app: tauri::State<'_, Aplicacao>,
+    referencia: String,
+    segredo: String,
+) -> Result<(), String> {
+    ne::cofre_gravar_de(&*app, &referencia, &segredo)
+}
+
+/// Cadastra uma fonte ao vivo (NE Nokia): autentica, grava o segredo no cofre do SO e persiste
+/// a config **sem segredo** no diretório de dados do app.
+#[tauri::command]
+pub fn adicionar_fonte_ao_vivo(
+    app: tauri::State<'_, Aplicacao>,
+    entrada: FonteAoVivoEntrada,
+) -> Result<FonteDto, String> {
+    app.adicionar_fonte_ao_vivo(entrada)
+}
+
+/// Abre sessão nova para uma fonte ao vivo já cadastrada.
+#[tauri::command]
+pub fn reconectar_fonte_ao_vivo(
+    app: tauri::State<'_, Aplicacao>,
+    id: String,
+) -> Result<FonteDto, String> {
+    app.reconectar_fonte_ao_vivo(&id)
+}
+
+/// Avisos do start (ex.: fonte salva que não autenticou). A tela mostra; não é erro fatal.
+#[tauri::command]
+pub fn avisos_fontes(app: tauri::State<'_, Aplicacao>) -> Vec<String> {
+    app.avisos_de()
+}

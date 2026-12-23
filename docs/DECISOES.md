@@ -272,3 +272,61 @@ do AMS é decisão de administração do cliente, não algo que a suíte conceda
 - **Ao vivo (1 OLT, 1 sessão, 4 comandos)**: `cargo run -p gpon-nokia-cli -- --host <olt> --usuario isadmin 1/1/1/1`
   → `login ok` · `slots: 13` · `PON 1/1/1/1: 11 ONTs` (distâncias 1500–2900 m) · `perfis bandwidth: 21` · `shaper: 11`.
   Senha lida do ambiente (`NOKIA_CLI_SENHA`), nunca em argv/log.
+
+---
+
+## 2026-12-23 (3) — v1 operacional: leitura ao vivo no 7360; escritas e massiva fora
+
+**Decisão do dono (23/12/2026):** a primeira versão da ferramenta sai **funcional com Nokia** em
+**leitura ao vivo** (árvore, PON, ONUs, alarmes, detalhe da ONU). As 4 escritas ficam desligadas no
+NE real e a **análise de massiva por hora de queda sai da v1** (o NE não informa hora de queda; a
+fonte fica para depois). Os outros NEs (B/C/D) só depois. Spec curta: `docs/V1-OPERACIONAL-A.md`.
+
+### O que entrou no código
+
+| Onde | O que |
+|---|---|
+| `crates/app/` (novo) | Núcleo de aplicação sem Tauri: `ne` (fontes, DTOs, `*_de`), `ao_vivo` (cadastro/sessões), `guarda` (trava de escrita). Veio de `src-tauri/src/{ne,guarda}.rs` — agora `cargo test -p gpon-app` roda local, sem MSVC |
+| `crates/tl1/src/sessao.rs` | `TelnetTl1`: telnet 1023, login usuário/senha, resposta `N` ao prompt T/N, `ACT-USER`, R1 em `recusar_varredura` |
+| `crates/tl1/src/transport.rs` | `Tl1Transport`: `get_onu` (RTRV-ONT) e `list_alarms` (RTRV-ALM-ALL) na sessão viva |
+| `crates/nokia-cli/src/adaptador.rs` | `AdaptadorA`: CLI (telnet 23) para listar; TL1 (1023) para `get_onu`/`list_alarms`; resto `NaoSuportado` |
+| `crates/nokia-cli/src/transport.rs` | `ListPonPorts` (tabela de slots × 16 PON), `ListOlts` (NE cadastrado), `ListOnus` com `rack/subrack` do `PonRef`, `connect_timeout` de 8 s |
+| `src-tauri/` | Só `#[tauri::command]` (`comandos.rs`) + cofre do SO; `adicionar_fonte_ao_vivo`, `reconectar_fonte_ao_vivo`, `avisos_fontes` |
+| `ui/` | Formulário "fonte ao vivo" na árvore; em fonte ao vivo esconde massiva, export CSV, autorizar e as ações de escrita; busca desabilitada com o motivo; uptime/contagem só quando o NE informa |
+
+### Travas da v1 (não são lembrete, são código)
+
+- `previa_escrita_de` **recusa** fonte ao vivo ("escrita está desligada nesta versão").
+- `massiva_de` **recusa** fonte ao vivo ("massiva por hora de queda não é suportada no NE ao vivo").
+- `list_onus` sem PON continua `NaoSuportado` (não varre PONs); `comando_permitido` e
+  `recusar_varredura` continuam barrando `::ALL::`/`*` antes do socket.
+- Fonte salva que não autentica no start **não** perde o cadastro: entra `conectada=false` com o
+  motivo e o botão "reconectar".
+
+### Medido ao vivo (23/12/2026, depois de escrito) — o que a OLT ensinou ao código
+
+Duas sessões, comandos pontuais (R1): `ao_vivo_smoke` numa OLT por LAN (`show equipment slot` ×2 +
+`show equipment ont status pon 1/1/1/1 xml`) e `tl1_ao_vivo` noutra por bastion + túnel local
+(`ACT-USER`, `RTRV-ONT` de uma ONT, `RTRV-ALM-ALL`, `LOGOFF;`). Resultado: 13 slots, **128 PONs**,
+**11 ONUs**, ONT `online`/`ALCL`, **6 alarmes**; escritas e massiva recusadas como projetado.
+Evidência local: `suite-gpon-evidence/v1-ao-vivo-20261223/`.
+
+O que só apareceu no NE de verdade:
+
+| Medição | O que virou código |
+|---|---|
+| A porta 1023 **não tem login de terminal**: o que se digita é comando TL1. A sequência que autentica é a de 22/12 — duas linhas descartadas (usuário/senha) + **`T`** (escolhe *sessão de login TL1*) → `ACT-USER`. Responder `N`/não mandar `T` → `M 1 DENY ICNV /* No command code entered. */` | `TelnetTl1::conectar` replica a sequência medida (comentário aponta a transcrição) |
+| O eco do `ACT-USER` vem em **minúsculas** (`/* act-user */`) | comparação de eco sem caixa (`logar` e `resposta_para`) |
+| Um alarme autônomo (`** REPT ALM SECACCESS`, o do próprio login) chegou junto com o comando seguinte e o terminal **engoliu a linha** | `Tl1Transport::conversar` repete a leitura **uma** vez quando não reconhece a resposta (só leitura) |
+| Janela de silêncio de 1,5 s cortava antes do prompt T/N; 2,5 s (igual ao script de 22/12) não | `TelnetTl1.quiet = 2500 ms` |
+| `M 1 DENY` com `PLNA`/`ICNV` no meio do fluxo é o NE, não o parser: o `T` também entra em sessão de login | idem acima |
+
+### Em aberto (honesto)
+
+- `TelnetTl1` (sessão TL1 viva) **rodou** contra a OLT em 23/12 (ver "Medido ao vivo" acima);
+  ficou sem teste ao vivo a janela Tauri contra NE real (cadastro pela tela) e o botão
+  "reconectar" depois de sessão caída.
+- Contagem de PONs por `fglt-b` = 16 é inferência (LLD 7360 FX v15 + fixture `PON-1-1-5-16`), não
+  comando medido.
+- O `cargo test --workspace` completo (com a casca Tauri) só fecha no CI (link MSVC); localmente
+  valem `cargo test` dos crates std-only e `cargo check -p suite-gpon --tests`.

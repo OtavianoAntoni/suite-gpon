@@ -34,29 +34,49 @@ crates/
     src/lib.rs           carrega a fixture no InMemoryTransport e valida campo a campo
     src/bin/             CLI: --model ma5800|ma5600t [--catalogo]
     tests/por_perfil.rs  os 16 comandos rodando DUAS vezes (um teste por op × perfil)
-tl1/                 codec TL1 (GR-833) + ReplayTransport do módulo A (sem rede)
+tl1/                 codec TL1 (GR-833) + ReplayTransport + sessão TL1 VIVA (telnet 1023)
+  src/sessao.rs        TelnetTl1: login por usuário/senha, prompt T/N, ACT-USER, R1 em recusar_varredura
+  src/transport.rs     Tl1Transport: GetOnu (RTRV-ONT) e ListAlarms (RTRV-ALM-ALL) na sessão viva
 nokia-cli/           adaptador A por CLI (telnet 23): parsers do xml/tabelas, sessão e CliTransport
   src/parse.rs         show equipment ont status|optics xml, show equipment slot, qos profiles flat
   src/sessao.rs        login por prompt, paging, R1 em código (::ALL::/wildcard recusados)
-  src/transport.rs     CliTransport: ListOnus (por PON), GetOltInfo, ListProfiles
+  src/transport.rs     CliTransport: ListOnus (por PON), ListPonPorts (slots × 16), ListOlts, GetOltInfo, ListProfiles
+  src/adaptador.rs     AdaptadorA: um canal por operação (CLI lista; TL1 get_onu/list_alarms)
   fixtures/            saídas reais de 23/12/2026, anonimizadas
-cofre/               contrato do cofre de credenciais — sem dependência (Segredo não vaza em log)
-src-tauri/             casca desktop (comandos Tauri 2 + capabilities mínimas)
-  src/ne.rs            ponte UI↔NE: comandos sobre CanonicalCmd + DTOs (lógica em funções *_de)
+app/                 núcleo de aplicação (sem Tauri) — é o que roda em teste local
+  src/ne.rs            fontes (mock e ao vivo), DTOs e as funções *_de sobre CanonicalCmd
+  src/ao_vivo.rs       cadastro da fonte real: login telnet 23/1023, segredo no cofre, config sem segredo
   src/guarda.rs        trava das escritas: prévia → token de uso único → execução + auditoria
+cofre/               contrato do cofre de credenciais — sem dependência (Segredo não vaza em log)
+src-tauri/           casca desktop: só `#[tauri::command]` + capabilities mínimas
+  src/comandos.rs      tradução Tauri → gpon-app (nenhuma regra mora aqui)
   src/cofre_sistema.rs cofre real via `keyring` (Credential Manager / Secret Service / Keychain)
 ui/                    SvelteKit 3 + Svelte 5 + Bits UI; build estático em ui/build
-  src/routes/+page.svelte   estrutura U2000: árvore Fonte>OLT>PON>ONU, Find by, tela da PON (massiva)
+  src/routes/+page.svelte   árvore Fonte>OLT>PON>ONU, Find by, tela da PON, cadastro de fonte ao vivo
   src/lib/demo.ts      modo demonstração (só fora do Tauri, anunciado na tela)
+```
+
+Spec da primeira versão operacional (leitura ao vivo no 7360): `docs/V1-OPERACIONAL-A.md`.
+
+Smoke ao vivo (o mesmo código que a tela usa, sem abrir janela):
+
+```bash
+NOKIA_CLI_SENHA=... cargo run -q -p gpon-app --bin ao_vivo_smoke -- --host <olt> --usuario isadmin [--pon 1/1/1/1]
+NOKIA_TL1_SENHA=... cargo run -q -p gpon-tl1 --bin tl1_ao_vivo -- --host <olt> --aid ONT-1-1-5-16-5
 ```
 
 ## Rodar
 
 ```bash
-cargo test --workspace -j 4            # 120 testes: 19 domínio + 28 transporte + 41 mock + 7 cofre + 25 casca
+cargo test --workspace -j 4            # tudo (o CI roda isto; a casca Tauri precisa de MSVC p/ linkar)
 cargo test -p gpon-domain --offline    # caminho rápido (sem compilar o Tauri)
+cargo test -p gpon-app -p gpon-tl1 -p gpon-nokia-cli --offline   # o que a v1 ao vivo usa por baixo
 bash scripts/verificar.sh              # gate completo: testes + lint de UI + build + régua da spec
 ```
+
+Nesta máquina (toolchain GNU, sem MSVC) rodam 193 testes dos crates std-only — domínio 23,
+transporte 30, TL1 32, Nokia CLI 17, cofre 7, mock 58, app 26; a casca (`suite-gpon`, 11 testes)
+só é verificada com `cargo check -p suite-gpon --tests` local e `cargo test` no CI.
 
 Parede de recursos: numa máquina com pouca RAM/poucos núcleos, **use `-j 4`**. Um build paralelo
 (`-j 12`) já derrubou uma máquina de desenvolvimento; o build do Tauri é a parte pesada.
@@ -98,7 +118,7 @@ GPON_SPEC=/caminho/para/SPEC.md cargo test -p gpon-domain
 | 1 | Esqueleto Tauri 2.x + SvelteKit/Svelte 5 + Bits UI, tema e tokens | **pronto** — UI builda, tema claro/escuro persistido, casca Rust compila |
 | 2 | Core de domínio + trait `Transport` + manifesto de capacidades | **domínio e `Transport` prontos e testados**; falta o `capabilities.toml` |
 | 3 | `mock-ne-nokia` com 3 perfis (`nokia-7360` piloto A, `ma5800`, `ma5600t`) | **pronto** — fixtures por perfil (nokia-7360 montada de coleta real de 23/12/2026), catálogo por perfil, 48 testes (16 operações × 3 perfis) + busca por critério, ordem por hora de queda, volume de 1024 ONUs e fixture inválida |
-| 4 | As 12 leituras da §7.1 ligadas na UI | **parcial** — 6 ligadas com dado real (fontes, OLTs, PONs, ONUs, busca, alarmes) + a análise de massiva; faltam detalhe de ONU/OLT e export de inventário |
+| 4 | As 12 leituras da §7.1 ligadas na UI | **parcial** — 9 ligadas (fontes, OLTs, detalhe da OLT, PONs, ONUs, busca, alarmes, detalhe de ONU, perfis no adaptador); a análise de massiva funciona no mock e está desligada no NE ao vivo (v1 é leitura); falta export de inventário |
 | 5 | Escritas seguras (reset, descrição) | **pronto no núcleo e na tela** — cofre real, prévia obrigatória, token de uso único (120 s), auditoria JSONL |
 | 6 | Badge "via {módulo}" (§3.4) + painel F1 (§5.1) | **parcial** — badge nas telas; F1 com o resumo do escopo |
 
@@ -114,6 +134,15 @@ cargo run -q -p mock-ne-nokia -- --model xyz              # erro de perfil desco
 As fixtures são texto simples (`tipo|campo=valor|...`, uma linha por registro). O que muda entre
 famílias é o **dicionário MML** e os números do equipamento — o transporte e o contrato são os mesmos.
 Os nomes MML são **placeholder de fixture**; os reais entram com a coleta de campo (Fase 2).
+
+## v1 operacional (Nokia 7360, leitura ao vivo)
+
+A tela tem **"＋ fonte ao vivo (Nokia)"** na árvore: id, host, OLT, usuário/senha do CLI (telnet 23)
+e, opcionalmente, do TL1 (telnet 1023). O login é feito uma vez (cada login CLI gera alarme no AMS)
+e o segredo vai para o cofre do Windows — o arquivo `fontes_ao_vivo.json` guarda só host/usuário/id.
+No NE real, a v1 é **leitura**: massiva por hora de queda, export CSV, busca global e as 4 escritas
+aparecem desligadas (o núcleo também recusa). Detalhes, canal por operação e limites honestos:
+`docs/V1-OPERACIONAL-A.md`.
 
 ## CI e qualidade
 

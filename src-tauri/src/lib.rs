@@ -1,15 +1,15 @@
-//! Casca desktop (Tauri 2) — ponte entre o WebView e o núcleo de domínio.
+//! Casca desktop (Tauri 2) — ponte entre o WebView e o núcleo de aplicação.
 //!
 //! Duas regras que este arquivo respeita (SPEC §6/§9):
-//! - **Nenhum dado canônico nasce aqui**: os comandos só *traduzem* o que `gpon-domain` já
-//!   declara e testa. Se um número aparecer em dois lugares, ele vai divergir.
-//! - **Nenhum runtime legado**: não há `Command::new`, nem ponte para os clientes antigos.
-//!   A Fase 0/1 fala com o `mock-ne-nokia` (fixtures embutidas) através do trait `Transport`.
+//! - **Nenhum dado canônico nasce aqui**: os comandos só *traduzem* o que `gpon-domain` declara e
+//!   o que `gpon-app` executa. Se um número aparecer em dois lugares, ele vai divergir.
+//! - **Nenhum runtime legado**: não há `Command::new`, nem ponte para os clientes antigos. A casca
+//!   fala com o NE pelo trait `Transport` — fixtures embutidas (mock) ou telnet no NE ao vivo.
 
 mod cofre_sistema;
-mod guarda;
-mod ne;
+mod comandos;
 
+use gpon_app::ne::Aplicacao;
 use gpon_domain::ops::Module;
 use gpon_domain::phase1::{self, PHASE1_MODULE};
 use gpon_domain::{entities, ops};
@@ -91,8 +91,9 @@ fn entidades_canonicas() -> Vec<(String, String)> {
 }
 
 pub fn run() {
-    // As fixtures dos dois perfis são carregadas aqui, uma vez: a UI nunca espera disco.
-    let aplicacao = ne::Aplicacao::carregar();
+    // As fixtures dos três perfis são carregadas aqui, uma vez; as fontes ao vivo salvas entram
+    // depois, no `setup`, quando já existe o diretório de dados do app.
+    let aplicacao = Aplicacao::carregar(Box::new(cofre_sistema::CofreDoSistema::default()));
 
     tauri::Builder::default()
         .manage(aplicacao)
@@ -104,28 +105,35 @@ pub fn run() {
             operacoes_canonicas,
             escopo_fase1,
             entidades_canonicas,
-            ne::fontes,
-            ne::listar_olts,
-            ne::listar_pons,
-            ne::detalhe_olt,
-            ne::detalhe_onu,
-            ne::listar_onus,
-            ne::buscar_onu,
-            ne::massiva,
-            ne::listar_alarmes,
-            ne::previa_escrita,
-            ne::confirmar_escrita,
-            ne::auditoria_recente,
-            ne::cofre_estado,
-            ne::cofre_gravar
+            comandos::fontes,
+            comandos::listar_olts,
+            comandos::listar_pons,
+            comandos::detalhe_olt,
+            comandos::detalhe_onu,
+            comandos::listar_onus,
+            comandos::buscar_onu,
+            comandos::massiva,
+            comandos::listar_alarmes,
+            comandos::previa_escrita,
+            comandos::confirmar_escrita,
+            comandos::auditoria_recente,
+            comandos::cofre_estado,
+            comandos::cofre_gravar,
+            comandos::adicionar_fonte_ao_vivo,
+            comandos::reconectar_fonte_ao_vivo,
+            comandos::avisos_fontes
         ])
         .setup(|app| {
             // Auditoria em arquivo, ao lado dos dados do app. Falha aqui não derruba a janela:
             // a suíte continua auditando em memória e avisa quando não conseguir gravar.
             use tauri::Manager;
             if let Ok(dir) = app.path().app_data_dir() {
-                let estado = app.state::<ne::Aplicacao>();
+                let estado = app.state::<Aplicacao>();
                 estado.auditoria.definir_caminho(dir.join("auditoria.jsonl"));
+                estado.definir_dir_dados(dir);
+                // Tenta abrir as sessões das fontes ao vivo salvas. Login que falha não apaga o
+                // cadastro: a fonte entra sem sessão, com o motivo, e a tela oferece reconectar.
+                estado.carregar_fontes_ao_vivo();
             }
             Ok(())
         })
@@ -136,6 +144,12 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpon_app::ne;
+    use gpon_cofre::CofreEmMemoria;
+
+    fn app_teste() -> Aplicacao {
+        Aplicacao::carregar(Box::new(CofreEmMemoria::novo()))
+    }
 
     /// O contrato com a UI é um dado, não uma promessa: se alguém mudar o núcleo e isso
     /// vazar para a tela, estes números quebram aqui primeiro.
@@ -163,12 +177,13 @@ mod tests {
     /// empacotado funcione sem a pasta `fixtures/` do lado. O primeiro é o piloto A (Nokia).
     #[test]
     fn aplicacao_carrega_os_perfis_do_binario() {
-        let app = ne::Aplicacao::carregar();
+        let app = app_teste();
         let fontes = ne::fontes_de(&app);
         assert_eq!(fontes.len(), 3, "nokia-7360 + ma5800 + ma5600t");
         assert_eq!(fontes[0].perfil, "nokia-7360", "piloto A vem primeiro");
         assert_eq!(fontes[0].modulo, "A", "a fonte do piloto é servida pelo módulo A");
         assert_eq!(fontes[0].modelo, "7360 ISAM FX-8");
+        assert!(!fontes[0].ao_vivo, "fixture embutida não é NE ao vivo");
         assert!(fontes[1..].iter().all(|f| f.modelo.starts_with("MA5") && f.modulo == "C"),
             "{:?}", fontes[1..].iter().map(|f| (&f.modelo, &f.modulo)).collect::<Vec<_>>());
     }
@@ -176,7 +191,7 @@ mod tests {
     /// O caso de uso âncora, de ponta a ponta: lista da PON → clusters de queda.
     #[test]
     fn massiva_agrupa_as_quedas_da_pon_do_perfil() {
-        let app = ne::Aplicacao::carregar();
+        let app = app_teste();
         let fonte = ne::fontes_de(&app)[0].id.clone();
         let olt = ne::olts_de(&app, &fonte).unwrap()[0].id.clone();
         let pon = ne::pons_de(&app, &fonte, &olt).unwrap()[0].clone();
@@ -187,8 +202,8 @@ mod tests {
         assert!(r.maior_cluster >= 1);
     }
 
-    fn app_com_onu() -> (ne::Aplicacao, String, String, String, String, u8, u8, u8, u8) {
-        let app = ne::Aplicacao::carregar();
+    fn app_com_onu() -> (Aplicacao, String, String, String, String, u8, u8, u8, u8) {
+        let app = app_teste();
         let fonte = ne::fontes_de(&app)[0].id.clone();
         let olt = ne::olts_de(&app, &fonte).unwrap()[0].id.clone();
         let pon = ne::pons_de(&app, &fonte, &olt).unwrap()[0].clone();

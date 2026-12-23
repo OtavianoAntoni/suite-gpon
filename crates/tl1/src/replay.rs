@@ -166,7 +166,7 @@ fn dividir_estado(resto: &str) -> (&str, &str) {
     }
 }
 
-fn parse_onu(reg: &str, sid: &str) -> Result<Onu, TransportError> {
+pub(crate) fn parse_onu(reg: &str, sid: &str) -> Result<Onu, TransportError> {
     let invalida = |o: String| TransportError::RespostaInvalida {
         esperado: "registro de ONT (ONT-…::k=v,…:ESTADO)",
         recebido: o,
@@ -203,7 +203,7 @@ fn parse_onu(reg: &str, sid: &str) -> Result<Onu, TransportError> {
     })
 }
 
-fn parse_alarmes(registros: &[String], sid: &str) -> Vec<Alarm> {
+pub(crate) fn parse_alarmes(registros: &[String], sid: &str) -> Vec<Alarm> {
     registros
         .iter()
         .filter_map(|r| {

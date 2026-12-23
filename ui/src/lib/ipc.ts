@@ -68,6 +68,24 @@ export type Fonte = {
 	host: string;
 	protocolo: string;
 	modulo: string;
+	/** `true` = NE ao vivo (telnet). Na v1 a tela desliga escrita e massiva. */
+	ao_vivo: boolean;
+	/** `false` = cadastro existe mas a sessão não está aberta (ver `motivo`). */
+	conectada: boolean;
+	motivo: string | null;
+};
+
+/** Entrada do cadastro de fonte ao vivo (NE Nokia 7360). */
+export type FonteAoVivoEntrada = {
+	id: string;
+	rotulo: string;
+	host: string;
+	olt_id: string;
+	olt_modelo?: string;
+	cli_usuario: string;
+	cli_senha: string;
+	tl1_usuario?: string;
+	tl1_senha?: string;
 };
 
 export type Olt = {
@@ -77,7 +95,8 @@ export type Olt = {
 	ip: string;
 	sw_version: string;
 	slots: number;
-	uptime_dias: number;
+	/** `null` = o NE não informou uptime (não é zero). */
+	uptime_dias: number | null;
 	temperatura_c: number | null;
 };
 
@@ -91,8 +110,8 @@ export type OltDetalhe = {
 	ip: string;
 	sw_version: string;
 	slots: number;
-	uptime_dias: number;
-	uptime_horas: number;
+	uptime_dias: number | null;
+	uptime_horas: number | null;
 	temperatura_c: number | null;
 	/** `null` = a contagem de PONs não pôde ser lida agora (não é "0 PONs"). */
 	pons: number | null;
@@ -245,6 +264,12 @@ export type Ponte = {
 	previaEscrita(pedido: PedidoEscrita): Promise<Previa>;
 	confirmarEscrita(token: string): Promise<Confirmacao>;
 	auditoria(n?: number): Promise<AuditoriaItem[]>;
+	/** Cadastro de fonte ao vivo: autentica, guarda o segredo no cofre do SO e persiste a config. */
+	adicionarFonteAoVivo(entrada: FonteAoVivoEntrada): Promise<Fonte>;
+	/** Abre sessão nova para fonte ao vivo já cadastrada. */
+	reconectarFonteAoVivo(id: string): Promise<Fonte>;
+	/** Avisos do start (ex.: fonte salva que não autenticou). */
+	avisosFontes(): Promise<string[]>;
 };
 
 async function real<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
@@ -282,7 +307,10 @@ export const ponte: Ponte = {
 	alarmes: (fonte, filtro = undefined) => real<Alarme[]>('listar_alarmes', { fonte, filtro: filtro ?? null }),
 	previaEscrita: (pedido) => real<Previa>('previa_escrita', { pedido }),
 	confirmarEscrita: (token) => real<Confirmacao>('confirmar_escrita', { token }),
-	auditoria: (n = 50) => real<AuditoriaItem[]>('auditoria_recente', { n })
+	auditoria: (n = 50) => real<AuditoriaItem[]>('auditoria_recente', { n }),
+	adicionarFonteAoVivo: (entrada) => real<Fonte>('adicionar_fonte_ao_vivo', { entrada }),
+	reconectarFonteAoVivo: (id) => real<Fonte>('reconectar_fonte_ao_vivo', { id }),
+	avisosFontes: () => real<string[]>('avisos_fontes', {})
 };
 
 /** Ponte usada pela tela: a real dentro do app, a de demonstração no navegador. */

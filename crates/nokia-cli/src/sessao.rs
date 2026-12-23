@@ -7,7 +7,7 @@
 //! - login errado impõe cool-down de ~4 min (a OLT reseta a conexão ao receber o usuário).
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +71,20 @@ pub struct TelnetCli {
     prompt: String,
 }
 
+/// TCP com prazo: resolve o nome e tenta cada endereço com `connect_timeout`.
+fn conectar_tcp(host: &str, porta: u16, limite: Duration) -> Result<TcpStream, String> {
+    let end = format!("{host}:{porta}");
+    let addrs = end.to_socket_addrs().map_err(|e| format!("resolver {end}: {e}"))?;
+    let mut ultimo = "nenhum endereço resolvido".to_string();
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, limite) {
+            Ok(s) => return Ok(s),
+            Err(e) => ultimo = e.to_string(),
+        }
+    }
+    Err(ultimo)
+}
+
 impl TelnetCli {
     pub fn conectar(
         host: &str,
@@ -80,7 +94,9 @@ impl TelnetCli {
         timeout: Duration,
     ) -> Result<Self, ErroCli> {
         let end = format!("{host}:{porta}");
-        let stream = TcpStream::connect(&end).map_err(|e| ErroCli(format!("conectar {end}: {e}")))?;
+        // `connect_timeout`: host fora do ar não pode deixar a janela do app parada no start.
+        let stream = conectar_tcp(host, porta, timeout.min(Duration::from_secs(8)))
+            .map_err(|e| ErroCli(format!("conectar {end}: {e}")))?;
         stream.set_read_timeout(Some(Duration::from_millis(400))).ok();
         stream
             .set_write_timeout(Some(Duration::from_secs(10)))

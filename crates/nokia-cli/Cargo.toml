@@ -10,3 +10,4 @@ publish.workspace = true
 [dependencies]
 gpon-domain = { path = "../domain" }
 gpon-transport = { path = "../transport" }
+gpon-tl1 = { path = "../tl1" }

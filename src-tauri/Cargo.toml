@@ -26,5 +26,6 @@ gpon-domain = { path = "../crates/domain" }
 gpon-transport = { path = "../crates/transport" }
 mock-ne-nokia = { path = "../crates/mock-ne-nokia" }
 gpon-cofre = { path = "../crates/cofre" }
+gpon-app = { path = "../crates/app" }
 # Cofre real do SO (Credential Manager / Secret Service / Keychain). Só a casca depende disto.
 keyring = "3"
