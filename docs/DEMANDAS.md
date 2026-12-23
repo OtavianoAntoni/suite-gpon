@@ -113,7 +113,13 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
   `getSmaGroups: SUCESSO, 1211 bytes de resposta`.
 - protocolo decodificado em `docs/AMS-REMOTING-9999.md` (o servidor fala primeiro; TLS só depois do
   STARTTLS; SASL PLAIN em bytes crus).
-- **falta (marco 2):** ler o river e desserializar a resposta (`SmaGroupVO`), codificar argumentos de
+- **marco 2 provado ao vivo (23/12/2026):** decodificador river (`SmaGroupVO`, 5 grupos no golden),
+  escrita do river com caches e `findCustomers` em Rust — teste `oraculo_do_cliente` compara o
+  `invoke` byte a byte com o do cliente Java; sonda `--find <sn>`: `1 resultado(s)` com
+  `bponOntSerialNumber` e `MObjectId` (`slotNr=6`, `ontNr=122`, igual ao PoC Java). 32 testes ok.
+- **falta (marco 3):** extrair a string canônica do `MObjectId` (`/elementNr=…/…`), vários
+  resultados/atributos, `LIKE`/`CONTAINS`, `QueryService.findCustomers(List, Collection)`;
+- **antigo (resolvido no marco 2):** ler o river e desserializar a resposta (`SmaGroupVO`), codificar argumentos de
   `findCustomers` (`MObjectType`, `CustomerCriteria`, `CustomerOperator`), mensagens em vários quadros.
 
 Evidência local: `suite-gpon-evidence/ams-poc-jmx-20261223/INDEX.md`,
