@@ -94,3 +94,66 @@ sob demanda; `Slot 1` exibido como `LT1`; rack/subrack variáveis no caminho fí
 (`PonRef { rack, subrack, slot, porta }`, exibido como `1/1/1/1`).
 
 Supersede: SPEC §8.1 ("espelha a U2000") e o §4 (mapa de intenções), que ficam como histórico.
+
+---
+
+## 2026-12-23 — o canal do 7360 é por operação: TL1 pontual, CLI-XML para listar, SNMP para óptica
+
+**Fonte:** relatório de análise do cliente AMS 9.7.15 (fora do repo) + fontes públicas
+(`napalm-nokia_olt`, `nokia.isam`, `LMSGponNokiaPlugin`, LLD 7360 FX v15) + nossas fixtures em
+`crates/tl1/tests/fixtures`.
+
+### O que ficou estabelecido
+
+1. **O AMS 9.7.15 não traz catálogo TL1 do 7360.** Gestão principal é SNMP; TL1 é canal
+   secundário (terminal *cut-through* do operador e gateway TL1, produto separado). Não existe
+   "command template" com o catálogo — o template é arquivo que o operador escreve.
+2. **Não se achou comando TL1 que LISTE ONTs de uma PON** (nem no AMS, nem em fonte pública).
+   TL1 só encosta numa ONT com AID completo — é o que já tínhamos medido (`IDNV` em AID parcial,
+   `SARB` em `::ALL::`).
+3. **Provado pelas nossas próprias fixtures**:
+   - `rtrv_pon.txt`: `MAXRANGINGONTS=128` e `AUTHTYPE=SN` → o **modo de autenticação é da PON**,
+     não da ONT; o teto por PON é 128 (posição vazia não marca o fim — há buracos).
+   - `rtrv_ont.txt`: `SERNUM`, `SUBSLOCID` (SLID), `LOID` são legíveis por `RTRV-ONT`.
+   - `rtrv_alm_all.txt`: o registro `NEWONT` **já traz a PON** (`PON-1-1-5-10`), então alarme
+     responde "ONU nova nesta PON" sem precisar de `::ALL::` em `RTRV-COND-PON`.
+4. **Índice SNMP da ONT conferido por cálculo** (`((slot+1)<<25)|(14<<21)|((pon-1)<<16)|((ont-1)<<9)`):
+   `1/1/5/16/1` = 231669760 · `1/1/5/16/128` = 231734784 · PON (`13<<21`) = 229572608.
+
+### Decisão — três canais, um por operação
+
+| Operação | Canal | Comando / dado | Status |
+|---|---|---|---|
+| `get_onu` | TL1 | `RTRV-ONT::ONT-<r>-<s>-<slot>-<pon>-<ont>::;` | **medido** (fixture) |
+| `list_alarms` | TL1 | `RTRV-ALM-ALL::ALL:::MN,,NSA;` (exceção medida) | **medido** |
+| `list_onus(pon)` | CLI, tabela | `show equipment ont status pon 1/1/<slot>/<pon>` → 1 linha por ONT (48 ONTs em 1/1/5/16) | **medido 12/11** (relatório `coleta-tl1-nokia-2026-11-12.md`) |
+| `get_onu_optical` | CLI | `show equipment ont optics 1/1/<slot>/<pon>/<ont>` → rx/tx/temp/volt/laser-bias | **medido 12/11** |
+| `list_profiles` | CLI | `info configure qos profiles bandwidth flat` / `shaper flat` | **a medir** (CLI sem credencial) |
+| ONU nova (NEWONT) | alarme TL1 `NEWONT` (o registro traz a PON) | — | **medido** |
+| `show equipment ont status pon … xml` (formato estruturado) | CLI | — | **a medir** (CLI sem credencial) |
+| óptica por SNMP | SNMP | OID `637.61.1.35.10.14.1.2` (×0,002 dBm, `32768`=sem leitura) · Rx visto na OLT `.18.1.2` (×0,1, `65534`) | **a medir** |
+
+Continua **proibido**: `::ALL::` em objeto de ONT/card (`RTRV-ONT`, `RTRV-COND-PON`) e a CLI **sem
+índice** (`show pon unprovision-onu xml` varre a OLT inteira).
+
+**Medido em 23/12:** `RTRV-COND-PON::PON-1-1-5-16:::NEWONT;` (AID de PON único) **também** deixou o
+NE mudo e em `SARB` (recuperou em 5min45s, `RTRV-HDR;` → COMPLD 10:51:55). Ou seja: **não é o `ALL`
+que pesa** — `NEWONT` em `COND-PON` é consulta cara por natureza. Proibido também; "ONU nova" só
+por alarme.
+
+**Acesso CLI neste NE:** SSH 22 recusa handshake (`no acceptable host key`, algoritmo legado);
+CLI disponível por **telnet 23**, conta a confirmar (a de `credenciais_isp.md` §1 foi recusada numa
+tentativa). Scripts prontos na pasta de evidência: `cli_olt_telnet_ro.py` (usar) e `cli_olt_ro.py`
+(SSH, inútil aqui).
+
+### Consequência para o adaptador A
+
+O piloto deixa de ser "TL1 puro": `Transport` do domínio precisa de **três capacidades**
+(TL1 por AID, CLI-XML por PON, SNMP por índice de ONT/PON). A promessa de 16 operações em A
+segue limitada ao que for medido; nada é promovido por dedução.
+
+### Leituras pendentes
+
+1. `info configure qos profiles bandwidth flat` e depois `... shaper flat` — **bloqueada**: CLI sem credencial
+2. `show equipment ont status pon 1/1/5/16 xml` e `show equipment ont optics 1/1/5/16/<ont> xml` — idem
+3. ~~`RTRV-COND-PON::PON-1-1-<slot>-<pon>:::NEWONT;`~~ — **testada em 23/12: NE em `SARB`. Não repetir.**
