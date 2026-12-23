@@ -45,9 +45,60 @@ Medições do servidor em `docs/AMS-REMOTING-9999.md`; evidência local em
 5. Limite de sessões e bloqueio de conta no AMS: **uma tentativa por vez**, credencial recusada
    (`Erro::Recusado`) **não** se repete.
 
-## Marco 5 (23/12/2026) — busca por descrição: escrito, **ainda não compilado nem testado**
+## Marco 6 (23/12/2026) — nome de `desc1`/`desc2`: **ainda não achado**; código **não compilado**
 
-A sessão que escreveu teve `cargo` e `javap` recusados (pedem aprovação).
+A sessão que escreveu teve `cargo` e `javac` recusados (pedem aprovação).
+
+### Medido ao vivo (antes deste código)
+
+- `smaCustomGroupQueryPlugin.queryData` por `bponOntSerialNumber` com `neId` 81 → **1 resultado**.
+- `BidmDataVO`: `attributes` (`AttributeDataVO{name, type, value}`), `friendlyName`
+  (`<NE>:R1.S1.LT4.PON1.ONT122`), `id` (`MObjectId`), `m_neId`, `m_parentId`, `m_inParentId`, `type`.
+- `--atributo description` → sucesso com 0 resultados (não distingue atributo inexistente de falta de
+  casamento). `getAttributesByObjectType` (SMA) devolve `null`; o `basicIdmQueryService` não tem
+  essa operação. `findObjectsByType` segue com `NullPointerException` (abandonado).
+
+### Numeração: o `MObjectId` usa espaços internos
+
+| Na OLT / no inventário | No `MObjectId` |
+|---|---|
+| `neId` 81 (também em `BidmDataVO.m_neId`) | `elementNr` 149 — **não** é o `neId` |
+| LT 4 | `slotNr` 6 — **não** é o número da LT |
+| PON 1, ONT 122 | `portNr` 1, `ontNr` 122 |
+
+O caminho legível sai do `friendlyName`: `R1.S1.LT4.PON1.ONT122` = `1/1/4/1/122` na OLT. `m_neIds` da
+consulta recebe o `neId`.
+
+### Na sonda
+
+| Comando | O que faz |
+|---|---|
+| `--desc <serial> --ne <neId>` | sem `--atributo`: busca pelo serial e pede `m_attributeNames` **vazio** |
+| `… --nomes-nulos` | o mesmo com `m_attributeNames` `null` |
+| `… --candidatos` | o mesmo pedindo os nomes supostos (`consulta::CANDIDATOS_ALIAS`) numa chamada |
+| `--ont <moid> [--ver …]` | `queryByMObjectId(ont, id, false, false[, nomes])`: uma ONT, sem molde |
+| `--desc <texto> --atributo <nome> [--op like\|contains]` | busca de alias |
+
+`--idm` vale para `--desc` e `--ont`. Cada resultado sai com `friendlyName`, `moid` (do campo `id`),
+`neId` e os atributos. `CONTAINS` é suposição (se não existir, o servidor recusa o enum); `%`/`*`
+só passam com `--op like`, porque o curinga do servidor não foi medido.
+
+`queryByNeId` ficou de fora: não tem teto e devolveria todas as ONTs do NE (R1).
+
+**Hipótese (não provada):** `desc1`/`desc2` = `bponOntSubscriberId1`/`bponOntSubscriberId2`, que são
+atributos SMA de `ont` neste AMS, no mesmo grupo do serial.
+
+### Medir ao vivo, nesta ordem (ONT com `desc1`/`desc2` conhecidos)
+
+1. `--desc <serial> --ne 81` — quais atributos voltam. Só o esperado → `--nomes-nulos`.
+2. `--desc <serial> --ne 81 --candidatos` — **o nome só está provado se o valor bater com o `desc1`/
+   `desc2` da OLT**; nome que volta com `null` não prova nada. Exceção por nome desconhecido →
+   um `--ver <nome>` por chamada.
+3. `--ont <moid do passo 1> --idm` — o que o outro serviço devolve.
+4. `--desc <designador> --atributo <nome> --ne 81`; depois `--op like` / `contains`
+   (`AMS_AUTORIZA_AMPLO=1`, autorização do dono).
+
+## Marco 5 (23/12/2026) — busca por descrição
 
 **Medição do dono** (`show equipment ont status pon`): o alias da ONT mora em `desc1` (PPPoE ou
 Designador Atrix) e `desc2` (nome do cliente). É atributo do modelo, não SMA. **Os nomes desses
@@ -67,7 +118,8 @@ atributos no modelo do AMS ainda não foram achados**; a sonda passa a listá-lo
 
 Nem todos os SUID de `com.alcatel.axs.management.query` foram medidos, então o argumento **não** é
 montado em Rust puro. `oraculo/OraculoQueryData.java` imprime as classes e grava
-`queryData-molde.bin` e `queryData-invoke.bin` em `suite-gpon-evidence/ams-jmx-m2-golden`; a sonda
+`queryData-molde.bin` e `queryData-invoke.bin` (mais `queryData-idm-invoke.bin` e
+`queryByMObjectId-invoke.bin`, ainda não gerados) em `suite-gpon-evidence/ams-jmx-m2-golden`; a sonda
 lê o molde de `AMS_MOLDE_CONSULTA` e troca atributo, valor, operador, `m_attributeNames`,
 `m_neIds` e `m_maxRetrievalResults`. O teste `oraculo_do_query_data` compara byte a byte (sem os
 arquivos, passa sem verificar nada).
@@ -75,8 +127,8 @@ arquivos, passa sem verificar nada).
 Forma da condição (campos medidos com `javap -p`):
 
 - `QueryCondition.m_firstOperand` = `QueryOperand` com o atributo em `m_attributeName`;
-- `m_condition` = `QueryConditionOperator.EQUALS` (`--op`: `LIKE`, `BEGIN_WITH`; `contains` é
-  recusado até a constante ser confirmada);
+- `m_condition` = `QueryConditionOperator.EQUALS` (`--op`: `LIKE`, `BEGIN_WITH`, `CONTAINS`; só
+  `EQUALS` medida);
 - `m_value` = o texto procurado;
 - `m_secondOperand`, `m_query`, `m_expectedType` e o resto do operando: nulos.
 
@@ -132,3 +184,27 @@ molde provado ao vivo). O "43 testes" acima é do marco 3.
   de PONs, R1). Com este crate, a busca pode ir **pelo AMS** — mas isso exige a suíte pedir
   host/usuário/senha do AMS (mesmo padrão de fonte do NE) e a UI deixar claro que a resposta vem do
   inventário do AMS, não do NE.
+
+## ALIAS / descrição da ONT (descoberto ao vivo em 23/12/2026)
+
+Na OLT (`show equipment ont status pon`) o ALIAS mora em `desc1`/`desc2`. No AMS, via
+`smaCustomGroupQueryPlugin.queryData`, os atributos correspondentes são:
+
+| campo na OLT | atributo SMA no AMS | exemplo medido |
+|---|---|---|
+| `desc1` (PPPoE ou Designador Atrix) | **`bponOntSubscriberId1`** | `IGGR/BLARG/214263/000086-DOT-A-DOT-TELECOMUNICACAO-LTDA` |
+| `desc2` (nome do cliente) | **`bponOntSubscriberId2`** | `None` (não preenchido nesta ONT) |
+| — | `bponOntSubscriberLocId` | `WILDCARD` |
+
+Todos os outros candidatos (`desc1`, `desc2`, `ontDesc1`, `bponOntDesc1`, `bponOntDescription1/2`,
+`description`, `description1/2`) voltaram `IdmNotExistedAttribute` — não existem.
+
+Busca por ALIAS (medida, uma chamada, `neIds=[81]`):
+```
+--desc DOT-A-DOT --atributo bponOntSubscriberId1 --ne 81 --op like
+→ 1 resultado: IGGR-01:R1.S1.LT4.PON1.ONT122  moid=/elementNr=149/rackNr=1/subrackNr=1/slotNr=6/portNr=1/ontNr=122
+```
+Notas: `friendlyName` é o caminho amigável (`LT4` = slot 4 real); `elementNr`/`slotNr` do `MObjectId`
+são espaços internos (`elementNr=149` ≠ `neId=81`; `slotNr=6` ≠ `LT4`). `queryData` aceita nome de
+atributo SMA; `m_attributeNames` vazio devolve o objeto **sem** atributos; `getAttributesByObjectType`
+devolve `null` neste AMS.

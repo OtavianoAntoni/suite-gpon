@@ -11,19 +11,24 @@
 //! ams-probe --tipos-ont [--filtro <trecho>]    getObjectTypesByNeModel
 //! ams-probe --atributos-ont [--tipo <serviço>] [--filtro <trecho>]   getAttributesByObjectType
 //! ams-probe --desc <texto> --atributo <nome> [--ver <nome>]… [--ne <neId>]
-//!           [--op equal|like|contains|begin_with] [--max <n>]        queryData
+//!           [--op equal|like|contains|begin_with] [--max <n>]        queryData (busca de alias)
+//! ams-probe --desc <serial> [--ver <nome>]… [--candidatos] [--nomes-nulos] [--ne <neId>]
+//!                                              sem --atributo: descobre os atributos de uma ONT
+//! ams-probe --ont <moid> [--ver <nome>]… [--candidatos]            queryByMObjectId (uma ONT)
 //! ams-probe --ler <arquivo>                    decodifica um AMS_DUMP de --find, sem conectar
 //! ams-probe --ler-alias|--ler-nes|--ler-tipos|--ler-atributos|--ler-desc <arquivo>   idem
+//!                                              (`--ler-desc` serve também para `--ont`)
 //! ```
 //!
-//! `--idm` (em `--tipos-ont`, `--atributos-ont` e `--desc`) troca o plugin de SMA pelo
-//! `basicIdmQueryService`.
+//! `--idm` (em `--tipos-ont`, `--atributos-ont`, `--desc` e `--ont`) troca o plugin de SMA pelo
+//! `basicIdmQueryService`. `--candidatos` pede os nomes supostos para `desc1`/`desc2`.
 //!
 //! Ambiente (nunca argv): `AMS_HOST`, `AMS_USER`, `AMS_PASS`; opcionais `AMS_PORT` (9999),
 //! `AMS_CERT_SHA256` (fixa o certificado), `AMS_SEM_LOGIN=1` (para antes de enviar credencial) e
 //! `AMS_DUMP=<arquivo>`. `AMS_MOLDE=<arquivo>` (só para comparação) troca os critérios de `--find`
 //! pelos do `OraculoRiver`. `--desc` **exige** `AMS_MOLDE_CONSULTA=<queryData-molde.bin>`, do
-//! `OraculoQueryData`. `--alias`, operador diferente de `equal` e `--desc` sem `--ne` exigem
+//! `OraculoQueryData` (`--ont` não). `--alias`, operador diferente de `equal` e `--desc` sem `--ne`
+//! exigem
 //! `AMS_AUTORIZA_AMPLO=1`, que só se põe com autorização do dono.
 //! Saída: 0 ok · 1 falha · 2 uso ou ambiente incompleto · 3 credencial recusada (NÃO repetir).
 
@@ -33,7 +38,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ams_jmx::argumentos::TipoMo;
 use ams_jmx::busca::{Alvo, Operador};
-use ams_jmx::consulta::{self, Consulta};
+use ams_jmx::consulta::{self, Consulta, Pedir};
 use ams_jmx::{alias, busca, hexdump, jmx, modelo, ne, sessao, sma, tls, Erro, Resultado};
 
 const OBJETO: &str = "application.sma:service=SmaService";
@@ -43,8 +48,9 @@ const USO: &str = "uso: ams-probe [--find [--op equal|like|contains|begin_with] 
                    | --ne <elementNr> | --nes [<número|trecho>] \
                    | --tipos-ont [--filtro <t>] [--idm] \
                    | --atributos-ont [--tipo <serviço>] [--filtro <t>] [--idm] \
-                   | --desc <texto> --atributo <nome> [--ver <nome>] [--ne <neId>] [--op <op>] \
-                   [--max <n>] [--idm] \
+                   | --desc <texto> [--atributo <nome>] [--ver <nome>] [--candidatos] \
+                   [--nomes-nulos] [--ne <neId>] [--op <op>] [--max <n>] [--idm] \
+                   | --ont <moid> [--ver <nome>] [--candidatos] [--idm] \
                    | --ler|--ler-alias|--ler-nes|--ler-tipos|--ler-atributos|--ler-desc <arquivo>]";
 /// Teto de itens impressos por `--alias`.
 const MAX_OBJETOS: usize = 20;
@@ -74,11 +80,18 @@ enum Comando<'a> {
     AtributosOnt(Modelo<'a>),
     Desc {
         valor: &'a str,
-        atributo: &'a str,
+        /// `None`: descoberta, com `valor` sendo o número de série.
+        atributo: Option<&'a str>,
         ver: Vec<&'a str>,
+        nomes_nulos: bool,
         ne: Option<i64>,
         operador: Operador,
         maximo: u32,
+        idm: bool,
+    },
+    Ont {
+        moid: &'a str,
+        ver: Vec<&'a str>,
         idm: bool,
     },
     Ler(&'a str),
@@ -118,6 +131,7 @@ fn interpretar(args: &[String]) -> Option<Comando<'_>> {
             interpretar_modelo(resto, true).map(Comando::AtributosOnt)
         }
         [opcao, resto @ ..] if opcao == "--desc" => interpretar_desc(resto),
+        [opcao, resto @ ..] if opcao == "--ont" => interpretar_ont(resto),
         [opcao, resto @ ..] if opcao == "--find" => interpretar_find(resto),
         [opcao, resto @ ..] if opcao == "--alias" || opcao == "--nome" => interpretar_alias(resto),
         _ => None,
@@ -150,12 +164,15 @@ fn interpretar_desc(resto: &[String]) -> Option<Comando<'_>> {
     let mut operador = Operador::Igual;
     let mut maximo = MAX_PADRAO;
     let mut idm = false;
+    let mut nomes_nulos = false;
     let mut args = resto.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--idm" => idm = true,
             "--atributo" => atributo = Some(args.next()?.as_str()),
             "--ver" => ver.push(args.next()?),
+            "--candidatos" => ver.extend(consulta::CANDIDATOS_ALIAS),
+            "--nomes-nulos" => nomes_nulos = true,
             "--ne" => ne = Some(args.next()?.parse().ok()?),
             "--op" => operador = Operador::de_nome(args.next()?)?,
             "--max" => maximo = args.next()?.parse().ok()?,
@@ -163,15 +180,77 @@ fn interpretar_desc(resto: &[String]) -> Option<Comando<'_>> {
             _ => return None,
         }
     }
+    // Lista nula não leva nomes; e a descoberta é sempre por serial exato.
+    if (nomes_nulos && !ver.is_empty()) || (atributo.is_none() && operador != Operador::Igual) {
+        return None;
+    }
     Some(Comando::Desc {
         valor: valor?,
-        atributo: atributo?,
+        atributo,
         ver,
+        nomes_nulos,
         ne,
         operador,
         maximo,
         idm,
     })
+}
+
+fn interpretar_ont(resto: &[String]) -> Option<Comando<'_>> {
+    let mut moid = None;
+    let mut ver: Vec<&str> = Vec::new();
+    let mut idm = false;
+    let mut args = resto.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--idm" => idm = true,
+            "--ver" => ver.push(args.next()?),
+            "--candidatos" => ver.extend(consulta::CANDIDATOS_ALIAS),
+            texto if !texto.starts_with("--") && moid.is_none() => moid = Some(texto),
+            _ => return None,
+        }
+    }
+    Some(Comando::Ont {
+        moid: moid?,
+        ver,
+        idm,
+    })
+}
+
+/// O que `--desc` pede. Sem `--atributo`, a condição é o serial e a lista de nomes vai vazia (ou
+/// com os de `--ver`), para o servidor mostrar o que o objeto tem.
+struct Busca<'a> {
+    atributo: &'a str,
+    valor: String,
+    pedir: Pedir,
+}
+
+fn montar_busca<'a>(
+    valor: &str,
+    atributo: Option<&'a str>,
+    ver: &[&str],
+    nomes_nulos: bool,
+) -> Busca<'a> {
+    let pedir = if nomes_nulos {
+        Pedir::Nulo
+    } else if atributo.is_none() && ver.is_empty() {
+        Pedir::Vazio
+    } else {
+        Pedir::Nomeados
+    };
+    match atributo {
+        Some(atributo) => Busca {
+            atributo,
+            valor: valor.to_owned(),
+            pedir,
+        },
+        // O serial é gravado em maiúsculas (medido no PoC).
+        None => Busca {
+            atributo: consulta::ATRIBUTO_SERIAL,
+            valor: valor.to_ascii_uppercase(),
+            pedir,
+        },
+    }
 }
 
 fn interpretar_find(resto: &[String]) -> Option<Comando<'_>> {
@@ -342,6 +421,20 @@ fn pedido_desc(consulta: &Consulta<'_>, idm: bool) -> Resultado<Pedido> {
     })
 }
 
+fn pedido_ont(moid: &str, ver: &[&str], idm: bool) -> Resultado<Pedido> {
+    Ok(Pedido {
+        operacao: consulta::OPERACAO_POR_ID,
+        leitura: Leitura::Consulta,
+        mensagem: consulta::mensagem_por_id(
+            objeto_de_consulta(idm),
+            TipoMo::ONT,
+            moid,
+            ver,
+            sessao::CORRELACAO_INVOKE,
+        )?,
+    })
+}
+
 fn imprimir_arvore(arvore: Option<&str>) {
     for linha in arvore.iter().flat_map(|a| a.lines()).take(MAX_LINHAS) {
         println!("{linha}");
@@ -410,17 +503,26 @@ fn relatar_nes(corpo: &[u8], filtro: Option<&str>) -> Resultado<()> {
 fn relatar_consulta(corpo: &[u8]) -> Resultado<()> {
     let achados = consulta::achados(corpo)?;
     println!("{} resultado(s)", achados.itens.len());
-    for (n, item) in achados.itens.iter().take(MAX_OBJETOS).enumerate() {
+    let teto = consulta::MAX_RESULTADOS as usize;
+    for (n, item) in achados.itens.iter().take(teto).enumerate() {
+        println!(
+            "#{} {}",
+            n + 1,
+            item.nome_amigavel.as_deref().unwrap_or("(sem friendlyName)")
+        );
         match &item.moid {
-            Some(m) => println!("#{} moid={}", n + 1, m.texto),
-            None => println!("#{} moid=? (formato não reconhecido)", n + 1),
+            Some(m) => println!("   moid={}", m.texto),
+            None => println!("   moid=? (formato não reconhecido)"),
+        }
+        if let Some(ne) = &item.ne_id {
+            println!("   neId={ne}");
         }
         for (nome, valor) in &item.atributos {
             println!("   {nome}={valor}");
         }
     }
-    if achados.itens.len() > MAX_OBJETOS {
-        println!("... {} não mostrados", achados.itens.len() - MAX_OBJETOS);
+    if achados.itens.len() > teto {
+        println!("... {} não mostrados", achados.itens.len() - teto);
     }
     imprimir_arvore(achados.arvore.as_deref());
     Ok(())
@@ -622,21 +724,31 @@ fn main() -> ExitCode {
             valor,
             atributo,
             ver,
+            nomes_nulos,
             ne,
             operador,
             maximo,
             idm,
         } => {
+            let busca = montar_busca(valor, atributo, &ver, nomes_nulos);
+            if atributo.is_none() {
+                println!(
+                    "sem --atributo: o texto é o número de série ({})",
+                    consulta::ATRIBUTO_SERIAL
+                );
+            }
             let consulta = Consulta {
-                atributo,
-                valor,
+                atributo: busca.atributo,
+                valor: &busca.valor,
                 operador,
                 ver: &ver,
+                pedir: busca.pedir,
                 ne_id: ne,
                 maximo,
             };
             pedido_desc(&consulta, idm)
         }
+        Comando::Ont { moid, ver, idm } => pedido_ont(moid, &ver, idm),
         Comando::Ler(arquivo) => return ler(arquivo, relatar_clientes),
         Comando::LerAlias(arquivo) => return ler(arquivo, relatar_objetos),
         Comando::LerNes(arquivo) => return ler(arquivo, |c| relatar_nes(c, None)),
@@ -725,8 +837,11 @@ mod testes {
             &["--ne", "x"],
             &["--nes", "--x"],
             &["--tipos-ont", "--tipo", "ont"],
-            &["--desc", "abc"],
             &["--desc", "--atributo", "a"],
+            &["--desc", "abc", "--op", "like"],
+            &["--desc", "abc", "--nomes-nulos", "--ver", "x1"],
+            &["--ont"],
+            &["--ont", "/a", "--ne", "9"],
             &["--outra"],
         ] {
             assert_eq!(interpretar(&args(ruim)), None, "{ruim:?}");
@@ -751,13 +866,46 @@ mod testes {
         ]);
         let esperado = Comando::Desc {
             valor: "abc",
-            atributo: "x1",
+            atributo: Some("x1"),
             ver: vec!["x2"],
+            nomes_nulos: false,
             ne: Some(81),
             operador: Operador::Contem,
             maximo: MAX_PADRAO,
             idm: false,
         };
         assert_eq!(interpretar(&a), Some(esperado));
+        let a = args(&["--desc", "abc", "--ne", "81", "--idm"]);
+        let esperado = Comando::Desc {
+            valor: "abc",
+            atributo: None,
+            ver: Vec::new(),
+            nomes_nulos: false,
+            ne: Some(81),
+            operador: Operador::Igual,
+            maximo: MAX_PADRAO,
+            idm: true,
+        };
+        assert_eq!(interpretar(&a), Some(esperado));
+        let a = args(&["--ont", "/elementNr=1/ontNr=2", "--candidatos"]);
+        let esperado = Comando::Ont {
+            moid: "/elementNr=1/ontNr=2",
+            ver: consulta::CANDIDATOS_ALIAS.to_vec(),
+            idm: false,
+        };
+        assert_eq!(interpretar(&a), Some(esperado));
+    }
+
+    #[test]
+    fn busca_sem_atributo_vai_pelo_serial() {
+        let b = montar_busca("abcd1234", None, &[], false);
+        assert_eq!(b.atributo, consulta::ATRIBUTO_SERIAL);
+        assert_eq!(b.valor, "ABCD1234");
+        assert_eq!(b.pedir, Pedir::Vazio);
+        assert_eq!(montar_busca("x", None, &["a1"], false).pedir, Pedir::Nomeados);
+        assert_eq!(montar_busca("x", None, &[], true).pedir, Pedir::Nulo);
+        let b = montar_busca("Fulano", Some("x1"), &[], false);
+        assert_eq!((b.atributo, b.valor.as_str()), ("x1", "Fulano"));
+        assert_eq!(b.pedir, Pedir::Nomeados);
     }
 }

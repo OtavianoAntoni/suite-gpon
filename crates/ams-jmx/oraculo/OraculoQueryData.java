@@ -33,7 +33,8 @@ import com.alcatel.axs.management.MObjectType;
  * </pre>
  *
  * Imprime SUID, campos, construtores e constantes de BidmQueryArgument e do que ele referencia, e
- * grava queryData-molde.bin (o argumento) e queryData-invoke.bin (o fluxo de um invoke completo).
+ * grava queryData-molde.bin (o argumento) e queryData-invoke.bin (o fluxo de um invoke completo),
+ * mais queryData-idm-invoke.bin e queryByMObjectId-invoke.bin (basicIdmQueryService).
  * Os objetos sao preenchidos por reflexao (QueryCondition nao tem construtor vazio): o atributo vai
  * em QueryOperand.m_attributeName, que e o m_firstOperand da condicao EQUALS. "campo=valor" troca
  * um campo do argumento (ex.: m_useSmaQueryPlugin=true); com "condicao." ou "operando." na frente,
@@ -45,6 +46,8 @@ public class OraculoQueryData {
     private static final String MARCA_VALOR = "AMSJMXMOLDEVALOR";
     private static final String CLASSE = "com.alcatel.axs.api.bidm.BidmQueryArgument";
     private static final String OBJETO = "application.sma:service=smaCustomGroupQueryPlugin";
+    private static final String OBJETO_IDM =
+            "application.bidm:service=basicIdmQueryService,type=vaddapp";
     private static final String PACOTE_CONSULTA = "com.alcatel.axs.management.query.";
     private static final Set<Class<?>> DESCRITAS = new HashSet<Class<?>>();
 
@@ -135,22 +138,47 @@ public class OraculoQueryData {
         m.finish();
         Files.write(Paths.get(args[0], "queryData-molde.bin"), molde.toByteArray());
 
-        /* Mesma sequencia do ClientConnection.invoke do remoting-jmx v2. */
-        ByteArrayOutputStream invoke = new ByteArrayOutputStream();
-        m = fabrica.createMarshaller(conf);
-        m.start(Marshalling.createByteOutput(invoke));
-        m.writeObject(new ObjectName(OBJETO));
+        byte[] invoke = invoke(fabrica, conf, OBJETO, "queryData", new Object[] {argumento},
+                new String[] {CLASSE});
+        Files.write(Paths.get(args[0], "queryData-invoke.bin"), invoke);
+        System.out.println("molde " + molde.size() + " bytes, invoke " + invoke.length + " bytes");
+        Files.write(Paths.get(args[0], "queryData-idm-invoke.bin"), invoke(fabrica, conf,
+                OBJETO_IDM, "queryData", new Object[] {argumento}, new String[] {CLASSE}));
+
+        /* queryByMObjectId(tipo, id, false, false). O id e o mesmo do teste em consulta.rs. */
+        Class<?> classeId = Class.forName("com.alcatel.axs.management.naming.MObjectId");
+        Object id = classeId.getConstructor(String.class).newInstance(
+                "/elementNr=1/rackNr=1/subrackNr=1/slotNr=1/portNr=1/ontNr=1");
+        Object[] porId = {new MObjectType("nemodel.iSAM.6.2:service=ont,type=mobject"), id,
+                Boolean.FALSE, Boolean.FALSE};
+        String[] assinaturaPorId = {"com.alcatel.axs.management.MObjectType",
+                "com.alcatel.axs.management.naming.MObjectId", "boolean", "boolean"};
+        Files.write(Paths.get(args[0], "queryByMObjectId-invoke.bin"), invoke(fabrica, conf,
+                OBJETO_IDM, "queryByMObjectId", porId, assinaturaPorId));
+    }
+
+    /** Mesma sequencia do ClientConnection.invoke do remoting-jmx v2. */
+    private static byte[] invoke(MarshallerFactory fabrica, MarshallingConfiguration conf,
+            String objeto, String operacao, Object[] argumentos, String[] assinatura)
+            throws Exception {
+        ByteArrayOutputStream saida = new ByteArrayOutputStream();
+        Marshaller m = fabrica.createMarshaller(conf);
+        m.start(Marshalling.createByteOutput(saida));
+        m.writeObject(new ObjectName(objeto));
         m.writeByte(0x08);
-        m.writeUTF("queryData");
+        m.writeUTF(operacao);
         m.writeByte(0x05);
-        m.writeInt(1);
-        m.writeObject(argumento);
+        m.writeInt(argumentos.length);
+        for (Object argumento : argumentos) {
+            m.writeObject(argumento);
+        }
         m.writeByte(0x09);
-        m.writeInt(1);
-        m.writeUTF(CLASSE);
+        m.writeInt(assinatura.length);
+        for (String tipo : assinatura) {
+            m.writeUTF(tipo);
+        }
         m.finish();
-        Files.write(Paths.get(args[0], "queryData-invoke.bin"), invoke.toByteArray());
-        System.out.println("molde " + molde.size() + " bytes, invoke " + invoke.size() + " bytes");
+        return saida.toByteArray();
     }
 
     private static List<Object> lista(Object item) {

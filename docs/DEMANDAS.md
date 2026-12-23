@@ -125,6 +125,11 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
   `--alias <texto> --ne <N>` chama `QueryService.findObjectsByType`, mas o servidor devolve
   `MBeanException` (`NullPointerException` em `NeListMOUtil` via `QueryServiceImpl`) com
   `ne=/elementNr=149` — **caminho em aberto**. `--ler-alias <dump>` decodifica offline. 51 testes.
+- **ALIAS (desc1/desc2) — 23/12/2026:** descoberto ao vivo pelos candidatos: no AMS o `desc1`
+  (PPPoE/Designador Atrix) é **`bponOntSubscriberId1`** e o `desc2` (nome do cliente) é
+  **`bponOntSubscriberId2`**; os demais nomes supostos dão `IdmNotExistedAttribute`. Busca medida:
+  `queryData` com `bponOntSubscriberId1` + `LIKE` + `neIds=[81]` → 1 ONT (`friendlyName
+  IGGR-01:R1.S1.LT4.PON1.ONT122`). `--alias`/`findObjectsByType` segue com NPE (`NeListMOUtil.getNeId`).
 - **VLAN:** SMA não tem VLAN de serviço da ONT (os `*Vlan*` são MAC/FDB); há objetos
   `gponL2VlanPortAssoc`/`l2VlanPortAssoc` e templates `iSAM.6.2.vlan`; hipótese a testar:
   `--alias <vlan> --ne <N> --tipo gponL2VlanPortAssoc`. Não confirmado.

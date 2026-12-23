@@ -1,5 +1,12 @@
 //! `queryData(BidmQueryArgument) -> BidmQueryResult`: busca de ONT por atributo do modelo (a
-//! descrição, `desc1`/`desc2` no equipamento).
+//! descrição, `desc1`/`desc2` no equipamento). E `queryByMObjectId`, que lê **uma** ONT já
+//! localizada ([`mensagem_por_id`]), sem molde.
+//!
+//! # Resposta (medida numa resposta real)
+//!
+//! `BidmDataVO` traz `attributes` (lista de `AttributeDataVO{name, type, value}`), `friendlyName`
+//! (`<NE>:R1.S1.LT4.PON1.ONT122`), `id` (o `MObjectId` do objeto; `m_parentId` e `m_inParentId`
+//! são outros ids) e `m_neId` (o `neId` do inventário).
 //!
 //! # O argumento vem de um molde
 //!
@@ -18,17 +25,18 @@
 //! **Não medido.** Busca por trecho, ou sem NE, só com autorização do dono (a sonda exige
 //! `AMS_AUTORIZA_AMPLO=1`).
 //!
-//! **Não medido ao vivo:** qual dos dois MBeans responde por atributo do modelo, se `m_neIds` usa o
-//! `neId` ou o `elementNr`, e o formato de `BidmDataVO` (por isso a leitura é genérica).
+//! **Medido ao vivo:** o plugin de SMA responde a `queryData` por `bponOntSerialNumber`, e
+//! `m_neIds` é o `neId` (não o `elementNr`). **Não medido:** o nome de `desc1`/`desc2`, o que volta
+//! com `m_attributeNames` vazio ou nulo, e o `basicIdmQueryService`.
 
 use std::collections::HashSet;
 
-use crate::argumentos::CLASSE_MOID;
+use crate::argumentos::{self, TipoMo, CLASSE_MOID, CLASSE_TIPO};
 use crate::busca::Operador;
 use crate::decodificar::decodificar;
 use crate::grafo::{Classe, Grafo, Objeto, Primitivo, Valor};
 use crate::moid::{self, Moid};
-use crate::river::ID_SINGLETON_MAP;
+use crate::river::{ID_CC_ARRAY_LIST, ID_SINGLETON_MAP};
 use crate::{jmx, modelo, protocolo, Resultado};
 
 /// Plugin de consulta de SMA.
@@ -43,15 +51,50 @@ pub const MARCA_ATRIBUTO: &str = "AMSJMXMOLDEATRIBUTO";
 pub const MARCA_VALOR: &str = "AMSJMXMOLDEVALOR";
 /// Teto de `m_maxRetrievalResults`.
 pub const MAX_RESULTADOS: u32 = 100;
+/// O atributo de busca provado ao vivo; a sonda o usa quando `--atributo` não vem.
+pub const ATRIBUTO_SERIAL: &str = "bponOntSerialNumber";
+pub const OPERACAO_POR_ID: &str = "queryByMObjectId";
+/// Nomes **supostos** para `desc1`/`desc2`, para pedir de uma vez numa ONT conhecida. Nenhum está
+/// confirmado. Os dois primeiros são atributos SMA deste AMS, no mesmo grupo do serial.
+pub const CANDIDATOS_ALIAS: [&str; 15] = [
+    "bponOntSubscriberId1",
+    "bponOntSubscriberId2",
+    "bponOntSubscriberLocId",
+    "asamIfExtCustomerId",
+    "bponOntDesc1",
+    "bponOntDesc2",
+    "bponOntDescription1",
+    "bponOntDescription2",
+    "ontDesc1",
+    "ontDesc2",
+    "desc1",
+    "desc2",
+    "description1",
+    "description2",
+    "description",
+];
+
+/// O que vai em `m_attributeNames` (os atributos que o servidor deve devolver).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pedir {
+    /// O atributo da condição mais os de `ver`.
+    #[default]
+    Nomeados,
+    /// Lista vazia.
+    Vazio,
+    /// `null`.
+    Nulo,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Consulta<'a> {
-    /// Nome do atributo no modelo (sai de `getAttributesByObjectType`).
+    /// Nome do atributo da condição.
     pub atributo: &'a str,
     pub valor: &'a str,
     pub operador: Operador,
-    /// Outros atributos a devolver junto.
+    /// Outros atributos a devolver junto (só com [`Pedir::Nomeados`]).
     pub ver: &'a [&'a str],
+    pub pedir: Pedir,
     /// `None` manda a lista de NEs vazia.
     pub ne_id: Option<i64>,
     pub maximo: u32,
@@ -69,13 +112,15 @@ fn validar(c: &Consulta<'_>) -> Resultado<()> {
         return Err(protocolo("nome de atributo inválido"));
     }
     let letras = c.valor.chars().filter(|x| x.is_alphanumeric()).count();
-    let curinga = c
+    // `%` e `*` só no LIKE: qual deles o servidor entende não foi medido.
+    let like = c.operador == Operador::Like;
+    let proibido = c
         .valor
         .chars()
-        .any(|x| matches!(x, '*' | '%' | '?') || x.is_control());
-    if letras < 3 || c.valor.chars().count() > 64 || curinga {
+        .any(|x| x == '?' || x.is_control() || (!like && matches!(x, '*' | '%')));
+    if letras < 3 || c.valor.chars().count() > 64 || proibido {
         return Err(protocolo(
-            "valor inválido: até 64 caracteres, ao menos 3 letras/dígitos, sem curinga",
+            "valor inválido: até 64 caracteres, ao menos 3 letras/dígitos, curinga (% *) só em like",
         ));
     }
     if !(1..=MAX_RESULTADOS).contains(&c.maximo) {
@@ -95,15 +140,15 @@ fn trocar_lista(g: &mut Grafo, argumento: Valor, campo: &str, novos: Vec<Valor>)
     Err(protocolo(format!("o molde não tem a lista {campo}")))
 }
 
-/// Constante de `QueryConditionOperator`, que não usa os nomes do `CustomerOperator`.
-fn constante_do_operador(operador: Operador) -> Resultado<&'static str> {
+/// Constante de `QueryConditionOperator`, que não usa os nomes do `CustomerOperator`. Só `EQUALS`
+/// foi medida; o enum é desserializado por nome, então uma constante que não exista volta como
+/// exceção do servidor, nunca como resultado errado.
+fn constante_do_operador(operador: Operador) -> &'static str {
     match operador {
-        Operador::Igual => Ok("EQUALS"),
-        Operador::Like => Ok("LIKE"),
-        Operador::ComecaCom => Ok("BEGIN_WITH"),
-        Operador::Contem => Err(protocolo(
-            "CONTAINS não confirmado no QueryConditionOperator: use like ou begin_with",
-        )),
+        Operador::Igual => "EQUALS",
+        Operador::Like => "LIKE",
+        Operador::ComecaCom => "BEGIN_WITH",
+        Operador::Contem => "CONTAINS",
     }
 }
 
@@ -114,7 +159,7 @@ pub fn preencher(molde: &[u8], c: &Consulta<'_>) -> Resultado<(Grafo, Valor)> {
     if g.nome_da_classe(raiz) != Some(CLASSE_ARGUMENTO) {
         return Err(protocolo("o molde não é um BidmQueryArgument"));
     }
-    let operador = constante_do_operador(c.operador)?;
+    let operador = constante_do_operador(c.operador);
     let (mut atributo, mut valores, mut operadores) = (None, 0, 0);
     for (i, objeto) in g.objetos.iter_mut().enumerate() {
         match objeto {
@@ -143,12 +188,21 @@ pub fn preencher(molde: &[u8], c: &Consulta<'_>) -> Resultado<(Grafo, Valor)> {
         )));
     };
 
-    // O primeiro nome é o mesmo objeto do operando, como no molde (river: referência repetida).
-    let mut nomes = vec![atributo];
-    for nome in c.ver.iter().filter(|n| **n != c.atributo) {
-        nomes.push(g.texto(nome));
+    match c.pedir {
+        Pedir::Nomeados => {
+            // O primeiro nome é o mesmo objeto do operando, como no molde (referência repetida).
+            let mut nomes = vec![atributo];
+            for nome in c.ver.iter().filter(|n| **n != c.atributo) {
+                nomes.push(g.texto(nome));
+            }
+            trocar_lista(&mut g, raiz, "m_attributeNames", nomes)?;
+        }
+        Pedir::Vazio => trocar_lista(&mut g, raiz, "m_attributeNames", Vec::new())?,
+        Pedir::Nulo => {
+            *g.campo_mut(raiz, "m_attributeNames")
+                .ok_or_else(|| protocolo("o molde não tem m_attributeNames"))? = Valor::Nulo;
+        }
     }
-    trocar_lista(&mut g, raiz, "m_attributeNames", nomes)?;
     let ids = c
         .ne_id
         .map(|n| Valor::Caixa(Primitivo::Long(n)))
@@ -195,11 +249,58 @@ pub fn mensagem(
     invocar(g, argumento, objeto, correlacao)
 }
 
+/// `invoke` de `queryByMObjectId(tipo, id, false, false[, atributos])`: **uma** ONT pelo id
+/// canônico completo (`…/ontNr=N`). Sem `atributos`, usa a forma de 4 parâmetros e o servidor
+/// escolhe o que devolver.
+pub fn mensagem_por_id(
+    objeto: &str,
+    tipo: TipoMo,
+    moid: &str,
+    atributos: &[&str],
+    correlacao: u32,
+) -> Resultado<Vec<u8>> {
+    let campos = moid::campos(moid)
+        .filter(|c| c.last().is_some_and(|(nome, _)| *nome == "ontNr"))
+        .ok_or_else(|| protocolo("moid incompleto: use /elementNr=…/…/ontNr=N"))?;
+    if !atributos.iter().all(|n| nome_valido(n)) {
+        return Err(protocolo("nome de atributo inválido"));
+    }
+    let mut g = Grafo::default();
+    let falso = Valor::Caixa(Primitivo::Bool(false));
+    let mut parametros = vec![
+        argumentos::tipo_mo(&mut g, tipo),
+        argumentos::mobject_id(&mut g, &campos),
+        falso,
+        falso,
+    ];
+    let mut assinatura = vec![CLASSE_TIPO, CLASSE_MOID, "boolean", "boolean"];
+    if !atributos.is_empty() {
+        let itens = atributos.iter().map(|n| g.texto(n)).collect();
+        parametros.push(g.inserir(Objeto::Colecao {
+            tipo: ID_CC_ARRAY_LIST,
+            itens,
+        }));
+        assinatura.push("java.util.Collection");
+    }
+    jmx::invocar_com_argumentos(
+        correlacao,
+        &mut g,
+        objeto,
+        OPERACAO_POR_ID,
+        &parametros,
+        &assinatura,
+    )
+}
+
 /// Um `BidmDataVO`.
 #[derive(Debug)]
 pub struct Achado {
     pub moid: Option<Moid>,
-    /// `(atributo, valor)` achados em mapas e em objetos `m_name`/`m_value`.
+    /// Caminho amigável, ex.: `<NE>:R1.S1.LT4.PON1.ONT122`.
+    pub nome_amigavel: Option<String>,
+    /// `neId` do inventário (não é o `elementNr` do moid).
+    pub ne_id: Option<String>,
+    /// `(atributo, valor)`.
     pub atributos: Vec<(String, String)>,
 }
 
@@ -219,8 +320,18 @@ fn acrescentar(g: &Grafo, chave: Valor, valor: Valor, saida: &mut Vec<(String, S
     }
 }
 
-/// Os atributos de um item. O que pertence ao `MObjectId` (que também é um mapa) fica de fora.
+/// Os atributos de um item: a lista `attributes` do `BidmDataVO`. Em outro formato, procura mapas
+/// e objetos `m_name`/`m_value`, deixando de fora o `MObjectId` (que também é um mapa).
 fn pares(g: &Grafo, item: Valor) -> Vec<(String, String)> {
+    if let Some(lista) = g.campo(item, "attributes") {
+        let mut saida = Vec::new();
+        for a in g.elementos(lista) {
+            if let (Some(nome), Some(valor)) = (g.campo(a, "name"), g.campo(a, "value")) {
+                acrescentar(g, nome, valor, &mut saida);
+            }
+        }
+        return saida;
+    }
     let todos = g.alcancaveis(item);
     let do_id: HashSet<usize> = todos
         .iter()
@@ -258,8 +369,15 @@ pub fn achados(corpo: &[u8]) -> Resultado<Achados> {
     let itens = lista
         .iter()
         .map(|&item| {
+            // O item tem três ids (o próprio e os dos pais): o dele é o campo `id`.
+            let id = g.campo(item, "id").unwrap_or(item);
             let achado = Achado {
-                moid: moid::ler(&g, item),
+                moid: moid::ler(&g, id),
+                nome_amigavel: g
+                    .campo(item, "friendlyName")
+                    .and_then(|v| g.como_texto(v))
+                    .map(str::to_owned),
+                ne_id: g.campo(item, "m_neId").and_then(|v| moid::escalar(&g, v)),
                 atributos: pares(&g, item),
             };
             if arvore.is_none() && (achado.moid.is_none() || achado.atributos.is_empty()) {
@@ -277,7 +395,6 @@ mod testes {
     use std::rc::Rc;
 
     use super::*;
-    use crate::argumentos;
     use crate::grafo::{Campo, Classe, DescritorClasse, Item, Parte};
     use crate::moid::testes::{instancia, lista};
     use crate::river::{Codificador, ID_OBJECT_CLASS, ID_PRIM_INT, VERSAO};
@@ -368,6 +485,7 @@ mod testes {
             valor: "cliente teste",
             operador,
             ver: &["outroAtributo"],
+            pedir: Pedir::Nomeados,
             ne_id,
             maximo: 5,
         }
@@ -380,6 +498,7 @@ mod testes {
             valor: MARCA_VALOR,
             operador: Operador::Igual,
             ver: &[],
+            pedir: Pedir::Nomeados,
             ne_id: Some(1),
             maximo: 20,
         }
@@ -433,9 +552,15 @@ mod testes {
         let molde = molde_sintetico("EQUALS");
         let boa = consulta(Operador::Igual, None);
         assert!(preencher(&molde_sintetico("EQUAL"), &boa).is_err());
-        assert!(preencher(&molde, &consulta(Operador::Contem, None)).is_err());
-        for valor in ["", "ab", "abc*", "ab%c"] {
+        for valor in ["", "ab", "abc*", "ab%c", "abc?"] {
             assert!(preencher(&molde, &Consulta { valor, ..boa }).is_err(), "{valor}");
+        }
+        let like = consulta(Operador::Like, None);
+        for valor in ["abc*", "%abc%"] {
+            assert!(preencher(&molde, &Consulta { valor, ..like }).is_ok(), "{valor}");
+        }
+        for valor in ["%%%", "ab%", "abc?"] {
+            assert!(preencher(&molde, &Consulta { valor, ..like }).is_err(), "{valor}");
         }
         for atributo in ["", "a b", "x*"] {
             assert!(preencher(&molde, &Consulta { atributo, ..boa }).is_err());
@@ -482,17 +607,66 @@ mod testes {
     }
 
     #[test]
+    fn contains_e_nomes_vazios_ou_nulos() {
+        let molde = molde_sintetico("EQUALS");
+        let (g, raiz) = preencher(&molde, &consulta(Operador::Contem, Some(9))).unwrap();
+        assert!(contem(&invocar(g, raiz, OBJETO_IDM, 2).unwrap(), b"CONTAINS"));
+
+        let base = consulta(Operador::Igual, Some(9));
+        let vazio = Consulta {
+            pedir: Pedir::Vazio,
+            ..base
+        };
+        let (g, raiz) = preencher(&molde, &vazio).unwrap();
+        let nomes = g.campo(raiz, "m_attributeNames").unwrap();
+        assert!(g.itens(nomes).unwrap().is_empty());
+        // O nome do atributo continua na condição.
+        assert!(g.textos_alcancaveis(raiz).contains(&"atributoTeste"));
+
+        let nulo = Consulta {
+            pedir: Pedir::Nulo,
+            ..base
+        };
+        let (g, raiz) = preencher(&molde, &nulo).unwrap();
+        assert_eq!(g.campo(raiz, "m_attributeNames"), Some(Valor::Nulo));
+        let m = invocar(g, raiz, OBJETO_SMA, 2).unwrap();
+        assert!(contem(&m, &texto_curto("atributoTeste")));
+    }
+
+    #[test]
+    fn invoke_por_id_exige_a_ont_completa() {
+        let id = "/elementNr=9/rackNr=1/subrackNr=1/slotNr=6/portNr=1/ontNr=4";
+        let sem = mensagem_por_id(OBJETO_IDM, TipoMo::ONT, id, &[], 2).unwrap();
+        assert!(contem(&sem, OPERACAO_POR_ID.as_bytes()));
+        assert!(sem.ends_with(b"boolean"));
+        let com = mensagem_por_id(OBJETO_IDM, TipoMo::ONT, id, &["atributoTeste"], 2).unwrap();
+        assert!(com.ends_with(b"java.util.Collection"));
+        assert!(contem(&com, &texto_curto("atributoTeste")));
+        for ruim in ["", "/elementNr=9", "/elementNr=9/rackNr=1/ontNr=*"] {
+            assert!(mensagem_por_id(OBJETO_IDM, TipoMo::ONT, ruim, &[], 2).is_err());
+        }
+    }
+
+    #[test]
     fn le_o_resultado_sem_misturar_o_id_com_os_atributos() {
         let mut g = Grafo::default();
         let id = argumentos::mobject_id(&mut g, &[("elementNr", "9"), ("ontNr", "4")]);
+        let pai = argumentos::mobject_id(&mut g, &[("elementNr", "9"), ("portNr", "1")]);
         let nome = g.texto("atributoTeste");
         let valor = g.texto("cliente teste");
-        let atributo = instancia(&mut g, "teste.Atributo", &[("m_name", nome), ("m_value", valor)]);
+        let atributo = instancia(&mut g, "teste.Atributo", &[("name", nome), ("value", valor)]);
         let atributos = lista(&mut g, vec![atributo]);
+        let amigavel = g.texto("NE:R1.S1.LT4.PON1.ONT4");
         let item = instancia(
             &mut g,
             "teste.BidmDataVO",
-            &[("m_attributes", atributos), ("m_id", id)],
+            &[
+                ("attributes", atributos),
+                ("friendlyName", amigavel),
+                ("id", id),
+                ("m_neId", Valor::Caixa(Primitivo::Long(81))),
+                ("m_parentId", pai),
+            ],
         );
         let raiz = resultado(&mut g, vec![item]);
 
@@ -500,6 +674,11 @@ mod testes {
         assert_eq!(lidos.itens.len(), 1);
         let primeiro = &lidos.itens[0];
         assert_eq!(primeiro.moid.as_ref().unwrap().texto, "/elementNr=9/ontNr=4");
+        assert_eq!(
+            primeiro.nome_amigavel.as_deref(),
+            Some("NE:R1.S1.LT4.PON1.ONT4")
+        );
+        assert_eq!(primeiro.ne_id.as_deref(), Some("81"));
         assert_eq!(
             primeiro.atributos,
             [("atributoTeste".to_owned(), "cliente teste".to_owned())]
@@ -522,6 +701,28 @@ mod testes {
         std::fs::read(pasta.join(arquivo)).ok()
     }
 
+    /// Resposta real de uma busca por serial. O serial não é comparado (fica fora do repositório).
+    #[test]
+    fn golden_do_query_data() {
+        let Some(corpo) = evidencia("queryData-ont.bin") else {
+            eprintln!("golden do queryData ausente: teste não verificou nada");
+            return;
+        };
+        let lidos = achados(&corpo).unwrap();
+        assert_eq!(lidos.itens.len(), 1);
+        let ont = &lidos.itens[0];
+        assert_eq!(
+            ont.moid.as_ref().unwrap().texto,
+            "/elementNr=149/rackNr=1/subrackNr=1/slotNr=6/portNr=1/ontNr=122"
+        );
+        assert_eq!(ont.ne_id.as_deref(), Some("81"));
+        let amigavel = ont.nome_amigavel.as_deref().unwrap();
+        assert!(amigavel.ends_with(":R1.S1.LT4.PON1.ONT122"));
+        assert_eq!(ont.atributos.len(), 1);
+        assert_eq!(ont.atributos[0].0, ATRIBUTO_SERIAL);
+        assert!(lidos.arvore.is_none());
+    }
+
     /// Byte a byte contra o river do cliente. Só roda depois que o `OraculoQueryData` gerar os
     /// arquivos.
     #[test]
@@ -538,5 +739,21 @@ mod testes {
         assert_eq!(&invocar(g, raiz, OBJETO_SMA, 2).unwrap()[6..], &invoke[..]);
         let preenchido = mensagem(&molde, &a_do_molde(), OBJETO_SMA, 2).unwrap();
         assert_eq!(&preenchido[6..], &invoke[..]);
+        if let Some(idm) = evidencia("queryData-idm-invoke.bin") {
+            let preenchido = mensagem(&molde, &a_do_molde(), OBJETO_IDM, 2).unwrap();
+            assert_eq!(&preenchido[6..], &idm[..]);
+        }
+    }
+
+    /// Só verifica algo depois que o `OraculoQueryData` gerar o arquivo (mesmo id dele).
+    #[test]
+    fn oraculo_do_query_por_id() {
+        let Some(invoke) = evidencia("queryByMObjectId-invoke.bin") else {
+            eprintln!("oráculo do queryByMObjectId ausente: teste não verificou nada");
+            return;
+        };
+        let id = "/elementNr=1/rackNr=1/subrackNr=1/slotNr=1/portNr=1/ontNr=1";
+        let m = mensagem_por_id(OBJETO_IDM, TipoMo::ONT, id, &[], 2).unwrap();
+        assert_eq!(&m[6..], &invoke[..]);
     }
 }
