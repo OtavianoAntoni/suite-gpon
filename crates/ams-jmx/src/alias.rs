@@ -10,6 +10,10 @@
 //! árvore do que não for um `MObjectId` puro.
 //!
 //! É busca por trecho: custo no servidor desconhecido (R1). Um NE e um tipo por chamada.
+//!
+//! **Aberto (medido em 23/12/2026):** com `/elementNr=<N>` como NE, o servidor responde
+//! `NullPointerException` em `NeListMOUtil.getNeId`, chamado por `findObjectsByType`: ele não
+//! resolve o NE a partir do `MObjectId` enviado. Não se sabe se o número ou a forma está errada.
 
 use crate::argumentos::{self, TipoMo, CLASSE_MOID};
 use crate::decodificar::decodificar;

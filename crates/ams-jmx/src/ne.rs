@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use crate::decodificar::decodificar;
 use crate::grafo::{Item, Objeto, Primitivo, Valor};
+use crate::modelo::Lista;
 use crate::Resultado;
 
 pub const OBJETO: &str = "application.queries:service=neNameQueryService";
@@ -27,8 +28,22 @@ fn numero(v: Valor) -> Option<i64> {
 
 /// Nome do NE de id `element_nr` na resposta de [`OPERACAO`]. `None`: ausente ou ambíguo.
 pub fn ne_do_element_nr(corpo: &[u8], element_nr: u32) -> Resultado<Option<String>> {
+    let mut achados = nomes(corpo)?
+        .itens
+        .into_iter()
+        .filter(|(id, _)| *id == i64::from(element_nr))
+        .map(|(_, nome)| nome);
+    let primeiro = achados.next();
+    Ok(match achados.next() {
+        None => primeiro,
+        Some(_) => None,
+    })
+}
+
+/// Todos os pares `(número, nome)` da resposta de [`OPERACAO`], por número.
+pub fn nomes(corpo: &[u8]) -> Resultado<Lista<(i64, String)>> {
     let (g, raiz) = decodificar(corpo)?;
-    let mut nomes = BTreeSet::new();
+    let mut pares = BTreeSet::new();
     for i in g.alcancaveis(raiz) {
         let Objeto::Instancia { partes, .. } = &g.objetos[i] else {
             continue;
@@ -44,20 +59,15 @@ pub fn ne_do_element_nr(corpo: &[u8], element_nr: u32) -> Resultado<Option<Strin
                 })
                 .collect();
             for par in objetos.chunks_exact(2) {
-                if numero(par[0]) == Some(i64::from(element_nr)) {
-                    if let Some(nome) = g.como_texto(par[1]) {
-                        nomes.insert(nome);
-                    }
+                if let (Some(id), Some(nome)) = (numero(par[0]), g.como_texto(par[1])) {
+                    pares.insert((id, nome.to_owned()));
                 }
             }
         }
     }
-    // Em um `let` para o iterador morrer antes de `g`.
-    let nome = match nomes.len() {
-        1 => nomes.into_iter().next().map(str::to_owned),
-        _ => None,
-    };
-    Ok(nome)
+    let itens: Vec<_> = pares.into_iter().collect();
+    let arvore = itens.is_empty().then(|| g.descrever(raiz));
+    Ok(Lista { itens, arvore })
 }
 
 #[cfg(test)]

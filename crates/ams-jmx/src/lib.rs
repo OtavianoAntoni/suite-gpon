@@ -7,9 +7,11 @@
 pub mod alias;
 pub mod argumentos;
 pub mod busca;
+pub mod consulta;
 pub mod decodificar;
 pub mod grafo;
 pub mod jmx;
+pub mod modelo;
 pub mod moid;
 pub mod ne;
 pub mod remoting;

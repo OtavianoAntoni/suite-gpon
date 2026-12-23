@@ -184,6 +184,56 @@ impl Grafo {
         }
     }
 
+    /// Como [`Grafo::campo`], para reescrever o valor.
+    pub fn campo_mut(&mut self, v: Valor, nome: &str) -> Option<&mut Valor> {
+        let Valor::Ref(i) = v else { return None };
+        let Objeto::Instancia { classe, partes } = self.objetos.get_mut(i)? else {
+            return None;
+        };
+        hierarquia(classe)
+            .into_iter()
+            .zip(partes)
+            .rev()
+            .find_map(|(d, parte)| {
+                let i = d.campos.iter().position(|c| c.nome == nome)?;
+                parte.campos.get_mut(i)
+            })
+    }
+
+    /// Conteúdo de um recipiente: itens de lista/matriz, ou o que o `writeObject` de um conjunto,
+    /// mapa ou subclasse de `ArrayList` gravou (em mapa, chave e valor alternados). Atravessa os
+    /// invólucros de `java.util.Collections`. Vazio se `v` não for um recipiente.
+    pub fn elementos(&self, v: Valor) -> Vec<Valor> {
+        let mut atual = v;
+        // Limite fixo: um invólucro que aponte para si não pode prender o laço.
+        for _ in 0..4 {
+            let involucro = self
+                .nome_da_classe(atual)
+                .is_some_and(|n| n.starts_with("java.util.Collections$"));
+            if !involucro {
+                break;
+            }
+            match self.campo(atual, "m").or_else(|| self.campo(atual, "c")) {
+                Some(dentro) => atual = dentro,
+                None => break,
+            }
+        }
+        if let Some(itens) = self.itens(atual) {
+            return itens.to_vec();
+        }
+        let Some(Objeto::Instancia { partes, .. }) = self.obter(atual) else {
+            return Vec::new();
+        };
+        partes
+            .iter()
+            .flat_map(|p| &p.proprios)
+            .filter_map(|item| match item {
+                Item::Objeto(v) => Some(*v),
+                Item::Bloco(_) => None,
+            })
+            .collect()
+    }
+
     /// Filhos diretos de um objeto, na ordem do fio.
     fn filhos(&self, i: usize) -> Vec<Valor> {
         match &self.objetos[i] {

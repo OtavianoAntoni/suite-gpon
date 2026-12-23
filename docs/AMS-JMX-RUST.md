@@ -45,10 +45,61 @@ Medições do servidor em `docs/AMS-REMOTING-9999.md`; evidência local em
 5. Limite de sessões e bloqueio de conta no AMS: **uma tentativa por vez**, credencial recusada
    (`Erro::Recusado`) **não** se repete.
 
-## Marco 4 (23/12/2026) — escrito, **ainda não compilado nem testado**
+## Marco 5 (23/12/2026) — busca por descrição: escrito, **ainda não compilado nem testado**
 
-A sessão que escreveu não tinha permissão para `cargo`, `java` nem `javap`. Vale o que os testes
-disserem; o "43 testes" acima é do marco 3.
+A sessão que escreveu teve `cargo` e `javap` recusados (pedem aprovação).
+
+**Medição do dono** (`show equipment ont status pon`): o alias da ONT mora em `desc1` (PPPoE ou
+Designador Atrix) e `desc2` (nome do cliente). É atributo do modelo, não SMA. **Os nomes desses
+atributos no modelo do AMS ainda não foram achados**; a sonda passa a listá-los.
+
+| Comando | O que faz | Estado |
+|---|---|---|
+| `--tipos-ont [--filtro t]` | `getObjectTypesByNeModel("iSAM","6.2")` | Rust puro, não medido |
+| `--atributos-ont [--tipo s] [--filtro desc]` | `getAttributesByObjectType` | Rust puro, não medido |
+| `--nes [número\|trecho]` | `getNeNamesCache()`, número → nome | formato não medido |
+| `--desc <texto> --atributo <nome> [--ne <neId>]` | `queryData(BidmQueryArgument)` | precisa do molde |
+
+`--idm` troca `smaCustomGroupQueryPlugin` por `basicIdmQueryService` (mesmas operações). O primeiro
+é um plugin de SMA: se não listar/achar atributo do modelo, o segundo é o caminho.
+
+### Molde do `queryData`
+
+Nem todos os SUID de `com.alcatel.axs.management.query` foram medidos, então o argumento **não** é
+montado em Rust puro. `oraculo/OraculoQueryData.java` imprime as classes e grava
+`queryData-molde.bin` e `queryData-invoke.bin` em `suite-gpon-evidence/ams-jmx-m2-golden`; a sonda
+lê o molde de `AMS_MOLDE_CONSULTA` e troca atributo, valor, operador, `m_attributeNames`,
+`m_neIds` e `m_maxRetrievalResults`. O teste `oraculo_do_query_data` compara byte a byte (sem os
+arquivos, passa sem verificar nada).
+
+Forma da condição (campos medidos com `javap -p`):
+
+- `QueryCondition.m_firstOperand` = `QueryOperand` com o atributo em `m_attributeName`;
+- `m_condition` = `QueryConditionOperator.EQUALS` (`--op`: `LIKE`, `BEGIN_WITH`; `contains` é
+  recusado até a constante ser confirmada);
+- `m_value` = o texto procurado;
+- `m_secondOperand`, `m_query`, `m_expectedType` e o resto do operando: nulos.
+
+**Não medido:** como o cliente monta a condição (`javap -c`) e se o servidor aceita os nulos. O
+oráculo aceita `condicao.<campo>=` e `operando.<campo>=` para ajustar sem mexer no código.
+
+`--desc` por trecho ou sem `--ne` exige `AMS_AUTORIZA_AMPLO=1` (R1).
+
+### NPE do `findObjectsByType`
+
+A pilha gravada é `QueryServiceImpl.findObjectsByType` → `NeListMOUtil.getNeId`: o servidor não
+resolve o NE a partir de `/elementNr=149`. Causa (número ou forma do id) **não** determinada;
+`--nes` diz qual número é o NE. O `--alias` não foi alterado.
+
+### VLAN
+
+Sem atributo medido. `--atributos-ont --tipo gponL2VlanPortAssoc` (ou `l2VlanPortAssoc`,
+`ng2GponL2VlanPortAssoc`) lista o que existe; só depois dá para dizer se há busca por id de VLAN.
+
+## Marco 4 (23/12/2026)
+
+Escrito numa sessão sem `cargo`, `java` nem `javap`; depois verificado (52 testes; `--find` sem
+molde provado ao vivo). O "43 testes" acima é do marco 3.
 
 - `argumentos.rs`: critérios, `MObjectType` e `MObjectId` em Rust puro. `--find` não exige mais
   `AMS_MOLDE` (que fica só para comparação); `AMS_MOLDE_IDS` saiu, no lugar `--gui --ne <N>`.

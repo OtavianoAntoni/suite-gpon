@@ -6,15 +6,24 @@
 //! ams-probe --find --op like <valor>           operador amplo: custo desconhecido (R1)
 //! ams-probe --find <serial> --gui [--ne <N>]   QueryService.findCustomers (caminho da GUI)
 //! ams-probe --alias <texto> --ne <N> [--tipo ont|ng2Ont|…]   QueryService.findObjectsByType
-//! ams-probe --ne <elementNr>                   neNameQueryService.getNeNamesCache
+//! ams-probe --ne <elementNr>                   neNameQueryService.getNeNamesCache (um NE)
+//! ams-probe --nes [<número|trecho do nome>]    idem, lista número → nome
+//! ams-probe --tipos-ont [--filtro <trecho>]    getObjectTypesByNeModel
+//! ams-probe --atributos-ont [--tipo <serviço>] [--filtro <trecho>]   getAttributesByObjectType
+//! ams-probe --desc <texto> --atributo <nome> [--ver <nome>]… [--ne <neId>]
+//!           [--op equal|like|contains|begin_with] [--max <n>]        queryData
 //! ams-probe --ler <arquivo>                    decodifica um AMS_DUMP de --find, sem conectar
-//! ams-probe --ler-alias <arquivo>              idem, de --alias
+//! ams-probe --ler-alias|--ler-nes|--ler-tipos|--ler-atributos|--ler-desc <arquivo>   idem
 //! ```
+//!
+//! `--idm` (em `--tipos-ont`, `--atributos-ont` e `--desc`) troca o plugin de SMA pelo
+//! `basicIdmQueryService`.
 //!
 //! Ambiente (nunca argv): `AMS_HOST`, `AMS_USER`, `AMS_PASS`; opcionais `AMS_PORT` (9999),
 //! `AMS_CERT_SHA256` (fixa o certificado), `AMS_SEM_LOGIN=1` (para antes de enviar credencial) e
 //! `AMS_DUMP=<arquivo>`. `AMS_MOLDE=<arquivo>` (só para comparação) troca os critérios de `--find`
-//! pelos do `OraculoRiver`. `--alias` (busca por trecho) e operador diferente de `equal` exigem
+//! pelos do `OraculoRiver`. `--desc` **exige** `AMS_MOLDE_CONSULTA=<queryData-molde.bin>`, do
+//! `OraculoQueryData`. `--alias`, operador diferente de `equal` e `--desc` sem `--ne` exigem
 //! `AMS_AUTORIZA_AMPLO=1`, que só se põe com autorização do dono.
 //! Saída: 0 ok · 1 falha · 2 uso ou ambiente incompleto · 3 credencial recusada (NÃO repetir).
 
@@ -24,15 +33,25 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ams_jmx::argumentos::TipoMo;
 use ams_jmx::busca::{Alvo, Operador};
-use ams_jmx::{alias, busca, hexdump, jmx, ne, sessao, sma, tls, Erro, Resultado};
+use ams_jmx::consulta::{self, Consulta};
+use ams_jmx::{alias, busca, hexdump, jmx, modelo, ne, sessao, sma, tls, Erro, Resultado};
 
 const OBJETO: &str = "application.sma:service=SmaService";
 const OPERACAO: &str = "getSmaGroups";
 const USO: &str = "uso: ams-probe [--find [--op equal|like|contains|begin_with] <serial> \
                    [--gui [--ne <N>]] | --alias <texto> --ne <N> [--tipo <serviço>] \
-                   | --ne <elementNr> | --ler <arquivo> | --ler-alias <arquivo>]";
+                   | --ne <elementNr> | --nes [<número|trecho>] \
+                   | --tipos-ont [--filtro <t>] [--idm] \
+                   | --atributos-ont [--tipo <serviço>] [--filtro <t>] [--idm] \
+                   | --desc <texto> --atributo <nome> [--ver <nome>] [--ne <neId>] [--op <op>] \
+                   [--max <n>] [--idm] \
+                   | --ler|--ler-alias|--ler-nes|--ler-tipos|--ler-atributos|--ler-desc <arquivo>]";
 /// Teto de itens impressos por `--alias`.
 const MAX_OBJETOS: usize = 20;
+/// Teto de linhas das listagens e das árvores.
+const MAX_LINHAS: usize = 500;
+/// `m_maxRetrievalResults` quando `--max` não vem.
+const MAX_PADRAO: u32 = 20;
 
 #[derive(Debug, PartialEq)]
 enum Comando<'a> {
@@ -50,8 +69,32 @@ enum Comando<'a> {
         tipo: TipoMo,
     },
     Ne(u32),
+    Nes(Option<&'a str>),
+    TiposOnt(Modelo<'a>),
+    AtributosOnt(Modelo<'a>),
+    Desc {
+        valor: &'a str,
+        atributo: &'a str,
+        ver: Vec<&'a str>,
+        ne: Option<i64>,
+        operador: Operador,
+        maximo: u32,
+        idm: bool,
+    },
     Ler(&'a str),
     LerAlias(&'a str),
+    LerNes(&'a str),
+    LerTipos(&'a str),
+    LerAtributos(&'a str),
+    LerDesc(&'a str),
+}
+
+/// Opções de `--tipos-ont` e `--atributos-ont`.
+#[derive(Debug, PartialEq)]
+struct Modelo<'a> {
+    tipo: TipoMo,
+    filtro: Option<&'a str>,
+    idm: bool,
 }
 
 fn interpretar(args: &[String]) -> Option<Comando<'_>> {
@@ -59,11 +102,76 @@ fn interpretar(args: &[String]) -> Option<Comando<'_>> {
         [] => Some(Comando::Grupos),
         [opcao, arquivo] if opcao == "--ler" => Some(Comando::Ler(arquivo)),
         [opcao, arquivo] if opcao == "--ler-alias" => Some(Comando::LerAlias(arquivo)),
+        [opcao, arquivo] if opcao == "--ler-nes" => Some(Comando::LerNes(arquivo)),
+        [opcao, arquivo] if opcao == "--ler-tipos" => Some(Comando::LerTipos(arquivo)),
+        [opcao, arquivo] if opcao == "--ler-atributos" => Some(Comando::LerAtributos(arquivo)),
+        [opcao, arquivo] if opcao == "--ler-desc" => Some(Comando::LerDesc(arquivo)),
         [opcao, numero] if opcao == "--ne" => numero.parse().ok().map(Comando::Ne),
+        [opcao] if opcao == "--nes" => Some(Comando::Nes(None)),
+        [opcao, filtro] if opcao == "--nes" && !filtro.starts_with("--") => {
+            Some(Comando::Nes(Some(filtro)))
+        }
+        [opcao, resto @ ..] if opcao == "--tipos-ont" => {
+            interpretar_modelo(resto, false).map(Comando::TiposOnt)
+        }
+        [opcao, resto @ ..] if opcao == "--atributos-ont" => {
+            interpretar_modelo(resto, true).map(Comando::AtributosOnt)
+        }
+        [opcao, resto @ ..] if opcao == "--desc" => interpretar_desc(resto),
         [opcao, resto @ ..] if opcao == "--find" => interpretar_find(resto),
         [opcao, resto @ ..] if opcao == "--alias" || opcao == "--nome" => interpretar_alias(resto),
         _ => None,
     }
+}
+
+fn interpretar_modelo(resto: &[String], aceita_tipo: bool) -> Option<Modelo<'_>> {
+    let mut modelo = Modelo {
+        tipo: TipoMo::ONT,
+        filtro: None,
+        idm: false,
+    };
+    let mut args = resto.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--idm" => modelo.idm = true,
+            "--filtro" => modelo.filtro = Some(args.next()?),
+            "--tipo" if aceita_tipo => modelo.tipo = TipoMo::de_nome(args.next()?)?,
+            _ => return None,
+        }
+    }
+    Some(modelo)
+}
+
+fn interpretar_desc(resto: &[String]) -> Option<Comando<'_>> {
+    let mut valor = None;
+    let mut atributo = None;
+    let mut ver: Vec<&str> = Vec::new();
+    let mut ne: Option<i64> = None;
+    let mut operador = Operador::Igual;
+    let mut maximo = MAX_PADRAO;
+    let mut idm = false;
+    let mut args = resto.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--idm" => idm = true,
+            "--atributo" => atributo = Some(args.next()?.as_str()),
+            "--ver" => ver.push(args.next()?),
+            "--ne" => ne = Some(args.next()?.parse().ok()?),
+            "--op" => operador = Operador::de_nome(args.next()?)?,
+            "--max" => maximo = args.next()?.parse().ok()?,
+            texto if !texto.starts_with("--") && valor.is_none() => valor = Some(texto),
+            _ => return None,
+        }
+    }
+    Some(Comando::Desc {
+        valor: valor?,
+        atributo: atributo?,
+        ver,
+        ne,
+        operador,
+        maximo,
+        idm,
+    })
 }
 
 fn interpretar_find(resto: &[String]) -> Option<Comando<'_>> {
@@ -112,12 +220,16 @@ fn interpretar_alias(resto: &[String]) -> Option<Comando<'_>> {
     })
 }
 
-/// Como interpretar a resposta.
+/// Como interpretar a resposta. Os textos são o filtro da listagem.
 enum Leitura {
     Grupos,
     Clientes,
     Objetos,
     Ne(u32),
+    Nes(Option<String>),
+    Tipos(Option<String>),
+    Atributos(Option<String>),
+    Consulta,
 }
 
 /// O que pedir ao AMS, montado e validado antes de abrir a conexão.
@@ -182,6 +294,138 @@ fn pedido_alias(trecho: &str, ne: u32, tipo: TipoMo) -> Resultado<Pedido> {
     })
 }
 
+fn objeto_de_consulta(idm: bool) -> &'static str {
+    if idm {
+        consulta::OBJETO_IDM
+    } else {
+        consulta::OBJETO_SMA
+    }
+}
+
+fn pedido_tipos(m: &Modelo<'_>) -> Resultado<Pedido> {
+    let objeto = objeto_de_consulta(m.idm);
+    Ok(Pedido {
+        operacao: modelo::OPERACAO_TIPOS,
+        leitura: Leitura::Tipos(m.filtro.map(str::to_owned)),
+        mensagem: modelo::mensagem_tipos(objeto, sessao::CORRELACAO_INVOKE)?,
+    })
+}
+
+fn pedido_atributos(m: &Modelo<'_>) -> Resultado<Pedido> {
+    let objeto = objeto_de_consulta(m.idm);
+    Ok(Pedido {
+        operacao: modelo::OPERACAO_ATRIBUTOS,
+        leitura: Leitura::Atributos(m.filtro.map(str::to_owned)),
+        mensagem: modelo::mensagem_atributos(objeto, m.tipo, sessao::CORRELACAO_INVOKE)?,
+    })
+}
+
+fn pedido_desc(consulta: &Consulta<'_>, idm: bool) -> Resultado<Pedido> {
+    if consulta.operador.custo_desconhecido() || consulta.ne_id.is_none() {
+        exigir_autorizacao_ampla("busca por descrição por trecho ou sem --ne")?;
+    }
+    let caminho = ambiente("AMS_MOLDE_CONSULTA").ok_or_else(|| {
+        Erro::Protocolo(
+            "falta AMS_MOLDE_CONSULTA (queryData-molde.bin, gerado pelo OraculoQueryData)".into(),
+        )
+    })?;
+    let molde = std::fs::read(caminho)?;
+    Ok(Pedido {
+        operacao: consulta::OPERACAO,
+        leitura: Leitura::Consulta,
+        mensagem: consulta::mensagem(
+            &molde,
+            consulta,
+            objeto_de_consulta(idm),
+            sessao::CORRELACAO_INVOKE,
+        )?,
+    })
+}
+
+fn imprimir_arvore(arvore: Option<&str>) {
+    for linha in arvore.iter().flat_map(|a| a.lines()).take(MAX_LINHAS) {
+        println!("{linha}");
+    }
+}
+
+/// Sem filtro tudo casa; com ele, trecho sem diferenciar maiúsculas.
+fn casa(filtro: Option<&str>, texto: &str) -> bool {
+    filtro.map_or(true, |f| texto.to_lowercase().contains(&f.to_lowercase()))
+}
+
+fn imprimir_linhas(total: usize, linhas: &[String], o_que: &str) {
+    println!("{total} {o_que}, {} após o filtro", linhas.len());
+    for linha in linhas.iter().take(MAX_LINHAS) {
+        println!("{linha}");
+    }
+    if linhas.len() > MAX_LINHAS {
+        println!("... {} não mostrados", linhas.len() - MAX_LINHAS);
+    }
+}
+
+fn relatar_tipos(corpo: &[u8], filtro: Option<&str>) -> Resultado<()> {
+    let lista = modelo::tipos(corpo)?;
+    let linhas: Vec<String> = lista
+        .itens
+        .iter()
+        .filter(|t| casa(filtro, t))
+        .cloned()
+        .collect();
+    imprimir_linhas(lista.itens.len(), &linhas, "tipo(s)");
+    imprimir_arvore(lista.arvore.as_deref());
+    Ok(())
+}
+
+fn relatar_atributos(corpo: &[u8], filtro: Option<&str>) -> Resultado<()> {
+    let lista = modelo::atributos(corpo)?;
+    // O filtro olha o nome e o resumo do valor (o rótulo da tela pode estar só no valor).
+    let linhas: Vec<String> = lista
+        .itens
+        .iter()
+        .map(|(nome, resumo)| format!("{nome}  [{resumo}]"))
+        .filter(|l| casa(filtro, l))
+        .collect();
+    imprimir_linhas(lista.itens.len(), &linhas, "atributo(s)");
+    imprimir_arvore(lista.arvore.as_deref());
+    Ok(())
+}
+
+fn relatar_nes(corpo: &[u8], filtro: Option<&str>) -> Resultado<()> {
+    let lista = ne::nomes(corpo)?;
+    let numero = filtro.and_then(|f| f.parse::<i64>().ok());
+    let linhas: Vec<String> = lista
+        .itens
+        .iter()
+        .filter(|(id, nome)| match numero {
+            Some(n) => *id == n,
+            None => casa(filtro, nome),
+        })
+        .map(|(id, nome)| format!("{id} → {nome}"))
+        .collect();
+    imprimir_linhas(lista.itens.len(), &linhas, "NE(s)");
+    imprimir_arvore(lista.arvore.as_deref());
+    Ok(())
+}
+
+fn relatar_consulta(corpo: &[u8]) -> Resultado<()> {
+    let achados = consulta::achados(corpo)?;
+    println!("{} resultado(s)", achados.itens.len());
+    for (n, item) in achados.itens.iter().take(MAX_OBJETOS).enumerate() {
+        match &item.moid {
+            Some(m) => println!("#{} moid={}", n + 1, m.texto),
+            None => println!("#{} moid=? (formato não reconhecido)", n + 1),
+        }
+        for (nome, valor) in &item.atributos {
+            println!("   {nome}={valor}");
+        }
+    }
+    if achados.itens.len() > MAX_OBJETOS {
+        println!("... {} não mostrados", achados.itens.len() - MAX_OBJETOS);
+    }
+    imprimir_arvore(achados.arvore.as_deref());
+    Ok(())
+}
+
 fn relatar_objetos(corpo: &[u8]) -> Resultado<()> {
     let achados = alias::achados(corpo)?;
     println!("{} resultado(s)", achados.len());
@@ -232,15 +476,20 @@ fn relatar(leitura: &Leitura, resposta: &jmx::Resposta) -> Resultado<()> {
         println!("exceção: {}", busca::descrever_excecao(&resposta.corpo)?);
         return Ok(());
     }
-    match *leitura {
-        Leitura::Clientes => relatar_clientes(&resposta.corpo)?,
-        Leitura::Objetos => relatar_objetos(&resposta.corpo)?,
-        Leitura::Ne(element_nr) => match ne::ne_do_element_nr(&resposta.corpo, element_nr)? {
+    let corpo = &resposta.corpo;
+    match leitura {
+        Leitura::Clientes => relatar_clientes(corpo)?,
+        Leitura::Objetos => relatar_objetos(corpo)?,
+        Leitura::Ne(element_nr) => match ne::ne_do_element_nr(corpo, *element_nr)? {
             Some(nome) => println!("elementNr={element_nr} NE={nome}"),
             None => println!("elementNr={element_nr}: não achado (use AMS_DUMP e mapeie)"),
         },
+        Leitura::Nes(filtro) => relatar_nes(corpo, filtro.as_deref())?,
+        Leitura::Tipos(filtro) => relatar_tipos(corpo, filtro.as_deref())?,
+        Leitura::Atributos(filtro) => relatar_atributos(corpo, filtro.as_deref())?,
+        Leitura::Consulta => relatar_consulta(corpo)?,
         Leitura::Grupos => {
-            for g in sma::grupos(&resposta.corpo)? {
+            for g in sma::grupos(corpo)? {
                 println!("grupo {} {} ({} atributos)", g.id, g.nome, g.atributos.len());
             }
         }
@@ -362,8 +611,38 @@ fn main() -> ExitCode {
         } => pedido_find(serial, operador, gui, ne),
         Comando::Alias { trecho, ne, tipo } => pedido_alias(trecho, ne, tipo),
         Comando::Ne(n) => sem_argumentos(ne::OBJETO, ne::OPERACAO, Leitura::Ne(n)),
+        Comando::Nes(filtro) => sem_argumentos(
+            ne::OBJETO,
+            ne::OPERACAO,
+            Leitura::Nes(filtro.map(str::to_owned)),
+        ),
+        Comando::TiposOnt(m) => pedido_tipos(&m),
+        Comando::AtributosOnt(m) => pedido_atributos(&m),
+        Comando::Desc {
+            valor,
+            atributo,
+            ver,
+            ne,
+            operador,
+            maximo,
+            idm,
+        } => {
+            let consulta = Consulta {
+                atributo,
+                valor,
+                operador,
+                ver: &ver,
+                ne_id: ne,
+                maximo,
+            };
+            pedido_desc(&consulta, idm)
+        }
         Comando::Ler(arquivo) => return ler(arquivo, relatar_clientes),
         Comando::LerAlias(arquivo) => return ler(arquivo, relatar_objetos),
+        Comando::LerNes(arquivo) => return ler(arquivo, |c| relatar_nes(c, None)),
+        Comando::LerTipos(arquivo) => return ler(arquivo, |c| relatar_tipos(c, None)),
+        Comando::LerAtributos(arquivo) => return ler(arquivo, |c| relatar_atributos(c, None)),
+        Comando::LerDesc(arquivo) => return ler(arquivo, relatar_consulta),
     };
     let pedido = match pedido {
         Ok(p) => p,
@@ -444,9 +723,41 @@ mod testes {
             &["--alias", "abc"],
             &["--alias", "abc", "--ne", "9", "--tipo", "nada"],
             &["--ne", "x"],
+            &["--nes", "--x"],
+            &["--tipos-ont", "--tipo", "ont"],
+            &["--desc", "abc"],
+            &["--desc", "--atributo", "a"],
             &["--outra"],
         ] {
             assert_eq!(interpretar(&args(ruim)), None, "{ruim:?}");
         }
+    }
+
+    #[test]
+    fn linha_de_comando_das_consultas() {
+        let a = args(&["--nes"]);
+        assert_eq!(interpretar(&a), Some(Comando::Nes(None)));
+        let a = args(&["--nes", "149"]);
+        assert_eq!(interpretar(&a), Some(Comando::Nes(Some("149"))));
+        let a = args(&["--atributos-ont", "--filtro", "desc", "--idm"]);
+        let esperado = Modelo {
+            tipo: TipoMo::ONT,
+            filtro: Some("desc"),
+            idm: true,
+        };
+        assert_eq!(interpretar(&a), Some(Comando::AtributosOnt(esperado)));
+        let a = args(&[
+            "--desc", "abc", "--atributo", "x1", "--ver", "x2", "--ne", "81", "--op", "contains",
+        ]);
+        let esperado = Comando::Desc {
+            valor: "abc",
+            atributo: "x1",
+            ver: vec!["x2"],
+            ne: Some(81),
+            operador: Operador::Contem,
+            maximo: MAX_PADRAO,
+            idm: false,
+        };
+        assert_eq!(interpretar(&a), Some(esperado));
     }
 }
