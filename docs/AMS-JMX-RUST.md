@@ -20,7 +20,12 @@ Medições do servidor em `docs/AMS-REMOTING-9999.md`; evidência local em
 - **Provado ao vivo:** `TCP → STARTTLS → TLS → SASL PLAIN → CONECTOU → getSmaGroups` (5 grupos,
   golden de 1211 B) e `findCustomers(EQUAL bponOntSerialNumber, <serial>)` → **1 ONT** com o mesmo
   `MObjectId` do PoC Java (`slotNr=6, ontNr=122`).
-- **Testes:** 32 unitários; `oraculo_do_cliente` compara o `invoke` do Rust **byte a byte** com o do
+- **Marco 3 (23/12/2026):** `MObjectId` → `/elementNr=149/rackNr=1/subrackNr=1/slotNr=6/portNr=1/ontNr=122`
+  (o real é `LinkedHashMap` chave→`MObjectIdField`, SUID `8366832696397676667`); N resultados/atributos;
+  `--op equal|like|contains|begin_with` (amplo exige `AMS_AUTORIZA_AMPLO=1`, R1); `--gui`
+  (`QueryService.findCustomers(List, Collection)`, 2º arg = coleção de `MObjectId`);
+  `--ler <dump>` decodifica offline sem conectar; `--ne <elementNr>` é hipótese não provada.
+- **Testes:** 43 (42 lib + 1 sonda); `oraculo_do_cliente` compara o `invoke` do Rust **byte a byte** com o do
   cliente Java; `golden_do_servidor` decodifica a resposta real.
 - **Sonda:** `cargo run -p ams-jmx --bin ams-probe [--find <serial>]`; ambiente `AMS_HOST`, `AMS_USER`,
   `AMS_PASS`, opcional `AMS_PORT`, `AMS_CERT_SHA256`, `AMS_MOLDE`, `AMS_DUMP`, `AMS_SEM_LOGIN`.

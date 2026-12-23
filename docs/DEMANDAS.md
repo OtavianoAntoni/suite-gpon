@@ -117,8 +117,12 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
   escrita do river com caches e `findCustomers` em Rust — teste `oraculo_do_cliente` compara o
   `invoke` byte a byte com o do cliente Java; sonda `--find <sn>`: `1 resultado(s)` com
   `bponOntSerialNumber` e `MObjectId` (`slotNr=6`, `ontNr=122`, igual ao PoC Java). 32 testes ok.
-- **falta (marco 3):** extrair a string canônica do `MObjectId` (`/elementNr=…/…`), vários
-  resultados/atributos, `LIKE`/`CONTAINS`, `QueryService.findCustomers(List, Collection)`;
+- **marco 3 (23/12/2026):** `moid` canônico (`/elementNr=149/…/ontNr=122`), N resultados/atributos,
+  `--op like|contains|begin_with` (amplo só com `AMS_AUTORIZA_AMPLO=1`), `--gui` com
+  `QueryService.findCustomers(List, Collection)`, `--ler <dump>` offline; 43 testes.
+- **aberto:** aposentar o molde (argumentos em Rust puro); furo: molde só consulta `service=ont`
+  (ONTs em `ng2Ont` não seriam achadas); `--ne` (elementNr→NE) só hipótese; `LIKE`/`CONTAINS`
+  não medidos ao vivo;
 - **antigo (resolvido no marco 2):** ler o river e desserializar a resposta (`SmaGroupVO`), codificar argumentos de
   `findCustomers` (`MObjectType`, `CustomerCriteria`, `CustomerOperator`), mensagens em vários quadros.
 
