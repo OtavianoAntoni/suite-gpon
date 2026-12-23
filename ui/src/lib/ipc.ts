@@ -31,7 +31,7 @@ export interface EscopoFase1 {
 	leitura: string[];
 	escrita: string[];
 	/** Nível de evidência esperado em C, por operação (SPEC §7.2). */
-	esperado_em_c: [string, GlifoEvidencia][];
+	esperado_no_piloto: [string, GlifoEvidencia][];
 }
 
 export const dentroDoTauri: boolean =

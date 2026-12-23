@@ -1,0 +1,23 @@
+# Catálogo do perfil NOKIA 7360 (piloto A) — comandos MEDIDOS em 23/12/2026
+# no NE (telnet/CLI, conta isadmin) e no servidor 5520 AMS 9.7 (NBI SOAP).
+# Formato: <operacao_canonica>=<comando>
+#
+# Onde cada um foi medido (suite-gpon-evidence/ams-<cliente>-20261223):
+#   CLI/XML no NE (7360 FX-8, release 6.2, SW L6GPAA62.746) e NBI getManagedElement no AMS.
+
+list_sources=(local) — a fonte é o site do 5520 AMS (siteConfig.xml)
+test_connectivity=(local) — NBI getSystemInfo (InventoryRetrievalMgrExtns)
+list_olts=(AMS) getManagedElement(meNm=<NE>) por NE — getAllManagedElements falha (NPE) no 9.7.11
+get_olt_info=show equipment slot
+list_pon_ports=show equipment slot (fglt-b em lt:1/1/<slot>)
+list_onus=show equipment ont status pon 1/1/<slot>/<pon> xml
+find_onu_by_sn=show equipment ont status pon 1/1/<slot>/<pon> xml (filtrar sernum)
+get_onu=RTRV-ONT::ONT-<r>-<s>-<slot>-<pon>-<ont>::;
+get_onu_auth_mode=RTRV-PON::PON-<r>-<s>-<slot>-<pon>::;   (AUTHTYPE=SN|LOID|...)
+list_profiles=info configure qos profiles bandwidth flat ; info configure qos profiles shaper flat
+list_alarms=RTRV-ALM-ALL::ALL:::MN,,NSA;
+export_inventory=show equipment ont status pon 1/1/<slot>/<pon> xml (uma PON por vez)
+authorize_onu=ENT-ONT::ONT-<r>-<s>-<slot>-<pon>-<ont>::::DESC1=..,DESC2=..,SERNUM=..,SWVERPLND=AUTO; + ED-ONT::ONT-..:::::IS;
+deauthorize_onu=ED-ONT::ONT-<r>-<s>-<slot>-<pon>-<ont>:::::OOS; + DLT-ONT::ONT-<r>-<s>-<slot>-<pon>-<ont>::;
+reset_onu=INIT-SYS::ONT-<r>-<s>-<slot>-<pon>-<ont>:::11;
+set_onu_description=ED-ONT::ONT-<r>-<s>-<slot>-<pon>-<ont>:::::DESC1="<texto>";

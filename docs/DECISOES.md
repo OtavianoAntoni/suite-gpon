@@ -69,7 +69,7 @@ dado de mock Huawei — mentira na tela.
 | Onde | Hoje | Vira |
 |---|---|---|
 | `crates/domain/src/phase1.rs` → `PHASE1_MODULE` | `Module::C` | `Module::A` |
-| `crates/mock-ne-huawei/` | 2 perfis Huawei (MML) | fixture Nokia (TL1) — o mock deixa de se chamar "huawei" |
+| `crates/mock-ne-nokia/` (era `mock-ne-huawei`) | 2 perfis Huawei (MML) | **feito 23/12**: 3 perfis — `nokia-7360` (piloto A) + `ma5800`/`ma5600t` (módulo C); o mock deixou de se chamar "huawei" |
 | `src-tauri/src/ne.rs` → `modulo: "C"` nas DTOs | `"C"` | `"A"` |
 | `ui/src/routes/+page.svelte` → badge | `<span class="badge">via C · E</span>` (literal) | derivada do DTO (dívida registrada: hoje é hardcode) |
 | `src-tauri/src/lib.rs` → testes de contrato | `escopo.modulo == "C"`, "15 `E` em C" | equivalentes em A |
@@ -142,7 +142,7 @@ que pesa** — `NEWONT` em `COND-PON` é consulta cara por natureza. Proibido ta
 por alarme.
 
 **Acesso CLI neste NE:** SSH 22 recusa handshake (`no acceptable host key`, algoritmo legado);
-CLI disponível por **telnet 23**, conta a confirmar (a de `credenciais_isp.md` §1 foi recusada numa
+CLI disponível por **telnet 23**, conta a confirmar (a do cofre local §1 foi recusada numa
 tentativa). Scripts prontos na pasta de evidência: `cli_olt_telnet_ro.py` (usar) e `cli_olt_ro.py`
 (SSH, inútil aqui).
 
@@ -152,8 +152,123 @@ O piloto deixa de ser "TL1 puro": `Transport` do domínio precisa de **três cap
 (TL1 por AID, CLI-XML por PON, SNMP por índice de ONT/PON). A promessa de 16 operações em A
 segue limitada ao que for medido; nada é promovido por dedução.
 
-### Leituras pendentes
+### Leituras — medidas em 23/12 num 7360 FX-8 de campo (telnet 23, conta de campo de perfil SUPERUSER)
 
-1. `info configure qos profiles bandwidth flat` e depois `... shaper flat` — **bloqueada**: CLI sem credencial
-2. `show equipment ont status pon 1/1/5/16 xml` e `show equipment ont optics 1/1/5/16/<ont> xml` — idem
-3. ~~`RTRV-COND-PON::PON-1-1-<slot>-<pon>:::NEWONT;`~~ — **testada em 23/12: NE em `SARB`. Não repetir.**
+Evidência (local, fora do repo): `suite-gpon-evidence/ams-<cliente>-20261223/raw/cli_*.log`. Conta
+de campo do CLI + senha do cofre local (não versionada); as demais tentativas foram recusadas.
+Cada login CLI gera **alarme major** no AMS (`Successful Management login … Type: CLI`) → **não**
+fazer loop de login. Login errado impõe **cool-down de ~4 min** (antes disso a OLT reseta a conexão
+quando recebe o usuário). SSH 22 deste NE morre em `no acceptable host key` (paramiko 5); o CLI é
+telnet 23.
+
+| Leitura | Comando | Resultado medido |
+|---|---|---|
+| slots | `show equipment slot` | FX-8 com 8 `fglt-b` em `lt:1/1/1..8`, `acu:1/1 ngfc-e`, `nt-a fant-f`; `slot count: 13` |
+| `list_onus` | `show equipment ont status pon 1/1/1/1` | **11 ONTs**, `pon count: 11`; colunas `pon/ont/sernum/status/admin/oper/olt-rx-sig/distance/desc1/desc2/hostname`; sernum `ALCL:`/`ZTEG:`/`HWTC:`; OID com buracos (5,6,8,9,16,18,19,125..128) |
+| `get_onu_optical` | `show equipment ont optics 1/1/1/1/5` | `rx -24.560 · tx 2.380 · temp 63.898 · volt 3.24 · laser-bias 13098.0 · olt-rx -28.5`; `optics count: 1` |
+| `list_profiles` (up) | `info configure qos profiles bandwidth flat` | **21 perfis** `HSI_*_UP` (1M..1G), `VOIP_*`, `IPTV_10M_UP`, `INT6_1G_UP` — `committed-info-rate / assured-info-rate / excessive-info-rate / delay-tolerant / dbru` |
+| `list_profiles` (down) | `info configure qos profiles shaper flat` | **11 perfis** `HSI_*_DOWN` (300M..1G), `excess-info-rate` + `type singletokenbucketgpon` |
+
+As variantes **`xml`** também respondem e são o melhor formato para o adaptador (medido no mesmo NE):
+- `show equipment ont status pon 1/1/1/1 xml` → `runtime-data` com 11 `<instance>`, cada uma com
+  `res-id pon`, `res-id ont`, e `info` `sernum`, `admin-status`, `oper-status`,
+  `olt-rx-sig-level(dbm)`, `ont-olt-distance(km)`, `desc1`, `desc2`, `hostname` (descritores completos,
+  sem truncar como na tabela).
+- `show equipment ont optics 1/1/1/1/5 xml` → `<instance>` com `rx-signal-level`, `tx-signal-level`,
+  `ont-temperature`, `ont-voltage`, `laser-bias-curr`, `olt-rx-sig-level`.
+- Cabeçalho: `<?xml ...?><runtime-data xmlns:xsi=… xsi:noNamespaceSchemaLocation="file:cli_show_output.xsd">`.
+
+Continua pendente só a óptica por SNMP (OID do § acima).
+
+Ainda de pé: ~~`RTRV-COND-PON::PON-1-1-<slot>-<pon>:::NEWONT;`~~ — **testada em 23/12: NE em `SARB`. Não repetir.**
+
+---
+
+## 2026-12-23 — o piloto A vira código (fixture `nokia-7360`, mock renomeado, coluna A promovida pela medição)
+
+**Gatilho:** a coleta de 23/12/2026 (evidência local `suite-gpon-evidence/ams-<cliente>-20261223/`) trouxe
+comando nomeado e medido para a maioria das operações de A — TL1 por AID, CLI/XML por PON e NBI
+`getManagedElement`. Com isso a condição do item "Ponto de código a virar" (fixture de A) passou.
+
+### O que mudou no código
+
+| Onde | Antes | Agora |
+|---|---|---|
+| `crates/domain/src/phase1.rs` → `PHASE1_MODULE` | `Module::C` | **`Module::A`** |
+| `crates/mock-ne-huawei/` | 2 perfis Huawei | **`crates/mock-ne-nokia/`**, 3 perfis: `nokia-7360` (A) + `ma5800`/`ma5600t` (C) |
+| `fixtures/nokia-7360/` | — | `dados.txt` + `catalogo_mml.txt` montados da coleta de 23/12 **anonimizada** (IPs, NE, seriais, descritores); formatos e números reais: 13 slots, PON 1/1/1/1 com 11 ONTs e índices com buracos, 21 perfis up + 11 shaper |
+| `ModeloNe::modulo()` | fixo `Module::C` no loader | módulo vem do perfil (`nokia-7360` → A; MA5x → C) |
+| `src-tauri/src/ne.rs` → `modulo` das DTOs | literal `"C"` | `ne.transporte.module().tag()` |
+| `EscopoFase1Dto.esperado_em_c` | evidência em C | **`esperado_no_piloto`** (evidência em A) |
+| `ui` | badge "via C", `m === 'C'`, demo `'C'` | badge "via A", `m === 'A'`, demo `'A'` |
+
+### Coluna A promovida — só onde há comando medido
+
+Distribuição de A: **10/9/2/12 → 15/14/1/3** (E/P/?/—). Mudanças:
+
+| Operação | Antes | Agora | Medição que sustenta |
+|---|---|---|---|
+| `get_olt_info` | — | **E** | NBI `getManagedElement` (200) e CLI `show equipment slot` |
+| `list_onus` | — | **E** | CLI `show equipment ont status pon 1/1/1/1 xml` (11 `<instance>`) |
+| `get_onu` | — | **E** | TL1 `RTRV-ONT::ONT-…::;` (22/12, fixture) |
+| `get_onu_optical` | — | **E** | CLI `show equipment ont optics 1/1/1/1/5 xml` |
+| `list_profiles` | P | **E** | CLI `info configure qos profiles bandwidth flat` / `shaper flat` |
+| `list_olts` | — | P | sem listagem pronta (NBI `getAllManagedElements` → NPE); caminho medido é GUI + `getManagedElement` por NE |
+| `find_onu_by_sn` | — | P | SN aparece no XML por PON; busca no OLT exige varrer PONs |
+| `get_onu_auth_mode` | ? | P | `AUTHTYPE` é da PON (`RTRV-PON`), não da ONT |
+| `authorize_onu`, `deauthorize_onu`, `reset_onu` | — | P | comandos do playbook documentados, **não executados** |
+
+Seguem `—` em A: `create_profile/delete_profile/apply_profile`, `remove_service`, `cancel_task`.
+Na Fase 1 (16): **8 E + 8 P**, zero `—`/`?`.
+
+**Trava reescrita:** `ops::tests::em_a_nenhuma_operacao_de_onu_olt_tem_evidencia_direta` virou
+`em_a_evidencia_e_medida_e_tem_comando_nomeado` — exige E nas 5 operações medidas, P nas 3 escritas
+e `—` nas 3 sem evidência. Promover sem medição nova volta a falhar.
+
+### Nota de build local (GNU, sem MSVC)
+
+No host sem MSVC (toolchain `x86_64-pc-windows-gnu` + shim de `gcc` para o `windres`), o link da
+casca Tauri morre em `ld: error: export ordinal too large` (skill `windows-rust-sem-admin`, item 8).
+Localmente valem `cargo check -p suite-gpon` e `cargo test` dos crates std-only; o `cargo test
+--workspace` completo fecha no CI (runner com MSVC).
+
+---
+
+## 2026-12-23 (2) — adaptador A por CLI no ar (`gpon-nokia-cli`) e o modelo de credencial
+
+### Acesso ao AMS e ao NE — como a suíte autentica
+
+O "selecionar o servidor" na tela do AMS é escolha de **site** (par nome→IP em `siteConfig.xml` /
+`addresscache`: `<site-nome>` → `<ip-do-servidor>`). No produto isso vira a tabela de **fontes**:
+`fonte = site AMS` + `host`. Daí saem dois caminhos de execução, e eles não se confundem:
+
+| Caminho | Onde autentica | Credencial | Observação medida |
+|---|---|---|---|
+| **via serviço** (NBI) | `https://<host-do-ams>:8443/ams/services/<Mgr>` (SOAP, HTTP Basic) | **usuário AMS do analista** + papel `AMS NBI - View` | consome **sessão** no AMS; rajada derruba com `Max number of sessions exceeded` (medido 23/12); inatividade expira em 480 min (padrão) |
+| **direto no NE** | telnet 23 (CLI) / telnet 1023 (TL1) na OLT | conta de campo do NE (`isadmin` no CLI; `SUPERUSER` no TL1) | é o caminho da Fase 1; cada **login CLI gera alarme major** no AMS (`Successful Management login … Type: CLI`) → reusar sessão, não abrir uma por comando; login errado impõe cool-down ~4 min |
+
+**Superuser**: é **papel** de usuário no AMS, não senha mestre. Usuário com papel superuser não é
+barrado pelo limite de sessões concorrentes (admin guide §11.x) — é o que evita o
+`Max number of sessions exceeded` quando o analista consulta muito. Não confundir com a conta
+`SUPERUSER` do TL1 da OLT (outra coisa, outro sistema).
+
+**Credencial no produto** (regra, sem exceção): senha **nunca** em arquivo/argv/repo — cofre do SO
+(`keyring`, crate `gpon-cofre`), uma entrada por fonte/usuário; o DTO expõe só `credencial_ref`
+(`cofre://…`). O login é do **analista** (usuário dele), não de conta compartilhada; o `superuser`
+do AMS é decisão de administração do cliente, não algo que a suíte conceda.
+
+### O adaptador (crate `crates/nokia-cli/`)
+
+| Peça | O que faz |
+|---|---|
+| `parse.rs` | `show equipment ont status pon … xml` (11 ONTs, índices com buraco), `… optics … xml`, `show equipment slot`, `info configure qos profiles bandwidth|shaper flat`; decodifica entidades XML (`&quot;` nas descrições) |
+| `sessao.rs` | `TelnetCli`: login dirigido por prompt, paging, IAC; **R1 em código** (`comando_permitido` recusa `::ALL::`, `*`, `show pon unprovision-onu`) |
+| `transport.rs` | `CliTransport` (Module::A): `ListOnus` **por PON**, `GetOltInfo`, `ListProfiles`, `ListSources`; sem PON → `NaoSuportado` (não varre); `BuscarOnu`/`ExportInventory` → `NaoSuportado` (sem comando único medido) |
+| `fixtures/` | saídas reais de 23/12/2026 **anonimizadas** (seriais, descritores) |
+
+### Verificação
+
+- **Offline**: 13 testes (`cargo test -p gpon-nokia-cli`) — parser, R1, paging/telnet (IAC), transporte com sessão roteirizada.
+- **Ao vivo (1 OLT, 1 sessão, 4 comandos)**: `cargo run -p gpon-nokia-cli -- --host <olt> --usuario isadmin 1/1/1/1`
+  → `login ok` · `slots: 13` · `PON 1/1/1/1: 11 ONTs` (distâncias 1500–2900 m) · `perfis bandwidth: 21` · `shaper: 11`.
+  Senha lida do ambiente (`NOKIA_CLI_SENHA`), nunca em argv/log.

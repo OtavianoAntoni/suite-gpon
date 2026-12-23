@@ -139,25 +139,25 @@ pub const OPS: [CanonicalOp; 33] = [
     CanonicalOp { n: 2, id: "test_connectivity", signature: "test_connectivity(source)", preconditions: "credencial no cofre", destructive: false,
         evidence: ModuleEvidence::new(E, E, E, P) },
     CanonicalOp { n: 3, id: "list_olts", signature: "list_olts(source)", preconditions: "source ok", destructive: false,
-        evidence: ModuleEvidence::new(X, E, E, P) },
+        evidence: ModuleEvidence::new(P, E, E, P) },
     CanonicalOp { n: 4, id: "get_olt_info", signature: "get_olt_info(olt)", preconditions: "—", destructive: false,
-        evidence: ModuleEvidence::new(X, E, E, P) },
+        evidence: ModuleEvidence::new(E, E, E, P) },
     CanonicalOp { n: 5, id: "list_pon_ports", signature: "list_pon_ports(olt)", preconditions: "—", destructive: false,
         evidence: ModuleEvidence::new(P, E, E, P) },
     CanonicalOp { n: 6, id: "list_onus", signature: "list_onus(olt, pon?, filtro, página)", preconditions: "—", destructive: false,
-        evidence: ModuleEvidence::new(X, E, E, P) },
+        evidence: ModuleEvidence::new(E, E, E, P) },
     CanonicalOp { n: 7, id: "find_onu_by_sn", signature: "find_onu_by_sn(source, sn)", preconditions: "—", destructive: false,
-        evidence: ModuleEvidence::new(X, E, E, P) },
+        evidence: ModuleEvidence::new(P, E, E, P) },
     CanonicalOp { n: 8, id: "get_onu", signature: "get_onu(onu)", preconditions: "—", destructive: false,
-        evidence: ModuleEvidence::new(X, E, E, P) },
+        evidence: ModuleEvidence::new(E, E, E, P) },
     CanonicalOp { n: 9, id: "get_onu_optical", signature: "get_onu_optical(onu)", preconditions: "ONU online", destructive: false,
-        evidence: ModuleEvidence::new(X, P, P, P) },
+        evidence: ModuleEvidence::new(E, P, P, P) },
     CanonicalOp { n: 10, id: "get_onu_auth_mode", signature: "get_onu_auth_mode(onu)", preconditions: "—", destructive: false,
-        evidence: ModuleEvidence::new(Q, E, P, P) },
+        evidence: ModuleEvidence::new(P, E, P, P) },
     CanonicalOp { n: 11, id: "list_onu_register_history", signature: "list_onu_register_history(olt, janela)", preconditions: "—", destructive: false,
         evidence: ModuleEvidence::new(Q, E, P, Q) },
     CanonicalOp { n: 12, id: "list_profiles", signature: "list_profiles(source, kind)", preconditions: "—", destructive: false,
-        evidence: ModuleEvidence::new(P, E, E, P) },
+        evidence: ModuleEvidence::new(E, E, E, P) },
     CanonicalOp { n: 13, id: "get_profile", signature: "get_profile(source, kind, nome)", preconditions: "—", destructive: false,
         evidence: ModuleEvidence::new(P, E, E, P) },
     CanonicalOp { n: 14, id: "list_services", signature: "list_services(onu)", preconditions: "—", destructive: false,
@@ -176,12 +176,12 @@ pub const OPS: [CanonicalOp; 33] = [
     CanonicalOp { n: 20, id: "download_backup", signature: "download_backup(ne, arquivo)", preconditions: "backup existente", destructive: false,
         evidence: ModuleEvidence::new(E, E, E, P) },
     CanonicalOp { n: 21, id: "authorize_onu", signature: "authorize_onu(olt, pon, sn, modo, perfil?)", preconditions: "perfil existe", destructive: false,
-        evidence: ModuleEvidence::new(X, E, E, P) },
+        evidence: ModuleEvidence::new(P, E, E, P) },
     CanonicalOp { n: 22, id: "deauthorize_onu", signature: "deauthorize_onu(onu)", preconditions: "confirmação dupla", destructive: true,
-        evidence: ModuleEvidence::new(X, E, E, P) },
+        evidence: ModuleEvidence::new(P, E, E, P) },
     // Evidência do ZTE em reset_onu é `REBOOT_ONT` — NÃO `reboot-onu`, que é só prosa (§11.2).
     CanonicalOp { n: 23, id: "reset_onu", signature: "reset_onu(onu)", preconditions: "ONU online", destructive: true,
-        evidence: ModuleEvidence::new(X, E, E, P) },
+        evidence: ModuleEvidence::new(P, E, E, P) },
     CanonicalOp { n: 24, id: "set_onu_description", signature: "set_onu_description(onu, texto)", preconditions: "—", destructive: false,
         evidence: ModuleEvidence::new(P, E, E, P) },
     CanonicalOp { n: 25, id: "create_profile/delete_profile/apply_profile", signature: "create_profile/delete_profile/apply_profile", preconditions: "—", destructive: false,
@@ -271,42 +271,45 @@ mod tests {
     }
 
     #[test]
-    fn em_a_nenhuma_operacao_de_onu_olt_tem_evidencia_direta() {
-        // Achado do REA, virado teste: em A o catálogo de ONU/OLT vive no servidor.
-        // Se alguém "melhorar" a coluna A sem medição, isto falha.
+    fn em_a_evidencia_e_medida_e_tem_comando_nomeado() {
+        // Medição de 23/12/2026 no 7360 FX-8 (`suite-gpon-evidence/ams-<cliente>-20261223`):
+        // TL1 por AID (RTRV-ONT/RTRV-PON), CLI/XML por PON (`show equipment ont status pon … xml`,
+        // `show equipment ont optics … xml`, `info configure qos profiles … flat`) e NBI do AMS
+        // (`getManagedElement`). O que continua sem comando nomeado fica fora desta lista.
         for id in [
-            "list_olts",
             "get_olt_info",
             "list_onus",
-            "find_onu_by_sn",
             "get_onu",
             "get_onu_optical",
-            "authorize_onu",
-            "deauthorize_onu",
-            "reset_onu",
+            "list_profiles",
         ] {
             let op = by_id(id).expect("operação prevista na §1.3");
-            assert_ne!(
+            assert_eq!(
                 op.evidence.a,
                 Evidence::Direct,
-                "A não tem evidência direta para {id} — ver §1.3 e §11"
+                "{id} tem comando medido em A (23/12/2026) — ver docs/DECISOES.md"
             );
+        }
+        // As 3 escritas de ONU seguem em `P`: comandos do playbook documentados, NÃO executados.
+        for id in ["authorize_onu", "deauthorize_onu", "reset_onu"] {
+            assert_eq!(by_id(id).unwrap().evidence.a, Evidence::Probable, "{id}: playbook, não executado");
+        }
+        // E o que não tem evidência nenhuma continua `—` (premissa de honestidade).
+        for id in ["create_profile/delete_profile/apply_profile", "remove_service", "cancel_task"] {
+            assert_eq!(by_id(id).unwrap().evidence.a, Evidence::None, "{id} segue sem evidência em A");
         }
     }
 
     #[test]
     fn distribuicao_de_evidencia_bate_com_a_spec() {
-        // Números MEDIDOS na §1.3 (linha "Distribuição de evidência medida") e recontados
-        // campo a campo pela régua v052: A 10/9/2/12 · B 32/1 · C 28/5 · D 5/26/1/1.
-        //
-        // Armadilha registrada: a prosa da §1.3 dizia "9 operações sem evidência" em A e
-        // "as três E de D" — as duas NÃO batiam com a própria tabela (12 e 5). A prosa foi
-        // corrigida; este teste trava o número certo.
+        // Números MEDIDOS: B 32/1 · C 28/5 · D 5/26/1/1 (da §1.3, recontados campo a campo).
+        // A foi a 10/9/2/12 na medição do REA (22/12) e passou a 15/14/1/3 com a medição de
+        // 23/12/2026 (TL1 por AID + CLI/XML por PON + NBI getManagedElement) — ver DECISOES.
         let conta = |m: Module, e: Evidence| OPS.iter().filter(|o| o.evidence.of(m) == e).count();
 
         assert_eq!((conta(Module::A, Evidence::Direct), conta(Module::A, Evidence::Probable),
                     conta(Module::A, Evidence::Unknown), conta(Module::A, Evidence::None)),
-                   (10, 9, 2, 12), "coluna A");
+                   (15, 14, 1, 3), "coluna A (medida 23/12/2026)");
         assert_eq!((conta(Module::B, Evidence::Direct), conta(Module::B, Evidence::Probable)),
                    (32, 1), "coluna B");
         assert_eq!((conta(Module::C, Evidence::Direct), conta(Module::C, Evidence::Probable)),

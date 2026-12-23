@@ -114,16 +114,23 @@ fn listagem_de_onus_pagina_e_devolve_o_total() {
 
 #[test]
 fn operacao_que_o_modulo_nao_serve_e_recusada_pelo_dominio() {
-    // Em A, `list_olts` é `—` na §1.3 (o catálogo mora no servidor AMS). O mock não pode
-    // "ajudar" e responder: ele consulta o próprio domínio antes.
-    let a = InMemoryTransport::new(Module::A); // sem dados, mas com a evidência de A
+    // Medição 23/12/2026: em A o `list_olts` deixou de ser `—` e virou `P` (GUI + NBI
+    // `getManagedElement` por NE). O portão do mock continua lendo a tabela do domínio — então
+    // o que se verifica aqui é (a) a tabela ainda tem `—` onde deve e (b) A agora passa o portão.
+    use gpon_domain::ops::{by_id, Evidence};
+    for (op, modulo) in [("remove_service", Module::A), ("cancel_task", Module::A)] {
+        assert_eq!(by_id(op).unwrap().evidence.of(modulo), Evidence::None, "{op} em A segue sem evidência");
+    }
+
+    let a = InMemoryTransport::new(Module::A);
     let e = bloquear(a.exec(CanonicalCmd::ListOlts {
         source: SourceId::novo("lab-1"),
     }))
-    .expect_err("A não oferece list_olts");
-
-    assert!(matches!(e, TransportError::NaoSuportado { .. }), "veio {e:?}");
-    assert!(e.to_string().contains("list_olts"));
+    .expect_err("transporte vazio não tem a fonte");
+    assert!(
+        !matches!(e, TransportError::NaoSuportado { .. }),
+        "A serve list_olts desde 23/12 (P): {e:?}"
+    );
 }
 
 #[test]

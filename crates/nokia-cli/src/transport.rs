@@ -1,0 +1,314 @@
+//! `CliTransport` — o adaptador A (Nokia 7360) sobre a CLI (telnet 23), servindo o contrato canônico.
+//!
+//! Cada operação usa **o comando medido** em 23/12/2026 e nada mais:
+//! - `ListOnus { pon }` → `show equipment ont status pon 1/1/<slot>/<pon> xml`
+//! - `GetOltInfo` → `show equipment slot`
+//! - `ListProfiles { kind: Bandwidth | Line }` → `info configure qos profiles bandwidth|shaper flat`
+//!
+//! O resto devolve `NaoSuportado` (não se inventa comando). Sem `pon` no `ListOnus` também: listar
+//! o OLT inteiro exigiria varrer PONs, o que a R1 recusa.
+
+use crate::parse::{self, OntXml};
+use crate::sessao::{ErroCli, SessaoCli};
+use gpon_domain::ops::Module;
+use gpon_transport::cmd::{CanonicalCmd, OrdemOnu, Page, PonRef, SegmentoOnu};
+use gpon_transport::error::TransportError;
+use gpon_transport::cmd::ProfileKind;
+use gpon_transport::result::{CanonicalResult, Olt, Onu, OnuEstado, Profile, Source};
+use gpon_transport::{BoxFuture, OltId, SourceId, Transport};
+
+/// Identidade da OLT que está atrás da sessão (vem do cadastro / do AMS, não do NE).
+#[derive(Debug, Clone)]
+pub struct CliConfig {
+    pub fonte: SourceId,
+    pub olt: OltId,
+    pub rotulo_fonte: String,
+    pub host: String,
+    pub vendor: String,
+    pub modelo: String,
+    pub sw_version: String,
+}
+
+impl CliConfig {
+    pub fn padrao(olt: &str, fonte: &str, host: &str) -> Self {
+        Self {
+            fonte: SourceId::novo(fonte),
+            olt: OltId::novo(olt),
+            rotulo_fonte: format!("NE {olt} ({host})"),
+            host: host.to_string(),
+            vendor: "Nokia".into(),
+            modelo: "7360 ISAM FX".into(),
+            sw_version: String::new(),
+        }
+    }
+}
+
+pub struct CliTransport {
+    cfg: CliConfig,
+    /// `Mutex` porque o contrato é `&self` (a UI pode chamar de várias telas) e a sessão é serial.
+    sessao: std::sync::Mutex<Box<dyn SessaoCli>>,
+}
+
+impl CliTransport {
+    pub fn novo(cfg: CliConfig, sessao: Box<dyn SessaoCli>) -> Self {
+        Self { cfg, sessao: std::sync::Mutex::new(sessao) }
+    }
+
+    fn erro(&self, operacao: &'static str) -> TransportError {
+        TransportError::NaoSuportado { modulo: self.module().tag().to_string(), operacao }
+    }
+
+    fn executar(&self, cmd: &CanonicalCmd) -> Result<CanonicalResult, TransportError> {
+        let mut sessao = self.sessao.lock().map_err(|_| TransportError::RespostaInvalida {
+            esperado: "sessão de CLI livre",
+            recebido: "mutex envenenado".into(),
+        })?;
+        let sessao = &mut **sessao;
+        match cmd {
+            CanonicalCmd::ListSources => Ok(CanonicalResult::Sources(vec![Source {
+                id: self.cfg.fonte.clone(),
+                rotulo: self.cfg.rotulo_fonte.clone(),
+                host: self.cfg.host.clone(),
+                protocolo: "telnet+cli".into(),
+                credencial_ref: "cofre://nokia-cli".into(),
+            }])),
+
+            CanonicalCmd::GetOltInfo { .. } => {
+                let texto = sessao.executar("show equipment slot").map_err(|e| self.de_cli(e))?;
+                let slots = parse::parse_slots(&texto);
+                Ok(CanonicalResult::Olt(Olt {
+                    id: self.cfg.olt.clone(),
+                    fonte: self.cfg.fonte.clone(),
+                    vendor: self.cfg.vendor.clone(),
+                    modelo: self.cfg.modelo.clone(),
+                    serial: String::new(),
+                    ip: self.cfg.host.clone(),
+                    sw_version: self.cfg.sw_version.clone(),
+                    uptime_s: 0,
+                    slots: slots.len() as u16,
+                    temperatura_c: None,
+                }))
+            }
+
+            CanonicalCmd::ListOnus { pon, filtro, segmento, page, ordenar_por, .. } => {
+                let Some(pon) = pon else {
+                    return Err(self.erro("list_onus"));
+                };
+                let comando = format!("show equipment ont status pon 1/1/{}/{} xml", pon.slot, pon.porta);
+                let texto = sessao.executar(&comando).map_err(|e| self.de_cli(e))?;
+                let onts = parse::parse_onts_xml(&texto).map_err(|e| {
+                    TransportError::RespostaInvalida {
+                        esperado: "xml do show equipment ont status pon",
+                        recebido: e.to_string(),
+                    }
+                })?;
+                let mut onus: Vec<Onu> = onts.iter().map(|o| self.onu(*pon, o)).collect();
+                if let Some((rk, sr, sl, pt)) = pon_tuple(*pon) {
+                    onus.retain(|o| {
+                        (o.pon.rack, o.pon.subrack, o.pon.slot, o.pon.porta) == (rk, sr, sl, pt)
+                    });
+                }
+                if let Some(f) = filtro {
+                    let f = f.to_ascii_lowercase();
+                    onus.retain(|o| {
+                        o.sn.to_ascii_lowercase().contains(&f)
+                            || o.nome.to_ascii_lowercase().contains(&f)
+                            || o.descricao.to_ascii_lowercase().contains(&f)
+                    });
+                }
+                onus.retain(|o| match segmento {
+                    SegmentoOnu::Todas => true,
+                    SegmentoOnu::Online => o.estado == OnuEstado::Online,
+                    SegmentoOnu::Offline => o.estado != OnuEstado::Online,
+                    SegmentoOnu::Los => o.estado == OnuEstado::Los,
+                });
+                match ordenar_por {
+                    OrdemOnu::Sn => onus.sort_by(|a, b| a.sn.cmp(&b.sn)),
+                    OrdemOnu::UltimaQueda => onus.sort_by(|a, b| b.ultima_queda.cmp(&a.ultima_queda)),
+                }
+                let total = onus.len();
+                let itens: Vec<Onu> = onus
+                    .into_iter()
+                    .skip(page.offset)
+                    .take(page.limit)
+                    .collect();
+                Ok(CanonicalResult::Onus { itens, total })
+            }
+
+            CanonicalCmd::ListProfiles { kind, .. } => {
+                let comando = match kind {
+                    ProfileKind::Bandwidth => "info configure qos profiles bandwidth flat".to_string(),
+                    ProfileKind::Line => "info configure qos profiles shaper flat".to_string(),
+                    _ => return Err(self.erro("list_profiles")),
+                };
+                let texto = sessao.executar(&comando).map_err(|e| self.de_cli(e))?;
+                let perfis: Vec<Profile> = parse::parse_profiles(&texto)
+                    .into_iter()
+                    .map(|(nome, kind, taxa)| Profile {
+                        nome,
+                        kind,
+                        versao: taxa.map(|t| t.to_string()).unwrap_or_default(),
+                    })
+                    .collect();
+                Ok(CanonicalResult::Profiles(perfis))
+            }
+
+            CanonicalCmd::ExportInventory { .. } => {
+                // Export não tem comando único: exige PON. Até lá o contrato devolve o que o NE dá.
+                Err(self.erro("export_inventory"))
+            }
+            CanonicalCmd::BuscarOnu { .. } => Err(self.erro("find_onu_by_sn")),
+            _ => Err(self.erro("operacao")),
+        }
+    }
+
+    fn de_cli(&self, e: ErroCli) -> TransportError {
+        TransportError::Rede { mensagem: e.to_string() }
+    }
+
+    fn onu(&self, pon: PonRef, o: &OntXml) -> Onu {
+        let estado = if o.oper_up {
+            OnuEstado::Online
+        } else if !o.admin_up {
+            OnuEstado::Offline
+        } else {
+            OnuEstado::Los
+        };
+        Onu {
+            id: OnuId::novo(format!("ont-{}-{}-{}-{}-{}", pon.rack, pon.subrack, pon.slot, pon.porta, o.ont)),
+            olt: self.cfg.olt.clone(),
+            pon,
+            sn: o.sernum.clone(),
+            mac: None,
+            modelo_hw: String::new(),
+            modelo_sw: String::new(),
+            vendor: o.sernum.split(':').next().unwrap_or("").to_string(),
+            nome: o.desc1.clone(),
+            descricao: o.desc2.clone(),
+            estado,
+            distancia_m: o.distancia_m,
+            ultima_queda: None,
+            ultimo_up: None,
+            motivo_queda: None,
+        }
+    }
+}
+
+fn pon_tuple(p: PonRef) -> Option<(u8, u8, u8, u8)> {
+    Some((p.rack, p.subrack, p.slot, p.porta))
+}
+
+impl Transport for CliTransport {
+    fn module(&self) -> Module {
+        Module::A
+    }
+
+    fn exec(&self, cmd: CanonicalCmd) -> BoxFuture<'_, Result<CanonicalResult, TransportError>> {
+        let r = self.executar(&cmd);
+        Box::pin(async move { r })
+    }
+}
+
+/// Import só para o alias de `OnuId` na assinatura do `onu()`.
+use gpon_transport::OnuId;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sessao::SessaoRoteirizada;
+    use gpon_transport::testing::bloquear;
+
+    const ONTS: &str = include_str!("../fixtures/ont_status_pon.xml");
+    const SLOTS: &str = include_str!("../fixtures/slots.txt");
+    const BW: &str = include_str!("../fixtures/qos_bandwidth.txt");
+    const SH: &str = include_str!("../fixtures/qos_shaper.txt");
+
+    fn transporte() -> CliTransport {
+        let s = SessaoRoteirizada::nova(&[
+            ("show equipment ont status pon", ONTS),
+            ("show equipment slot", SLOTS),
+            ("info configure qos profiles bandwidth", BW),
+            ("info configure qos profiles shaper", SH),
+        ]);
+        CliTransport::novo(CliConfig::padrao("olt-7360-1", "lab-nokia-1", "10.0.0.11"), Box::new(s))
+    }
+
+    #[test]
+    fn list_onus_da_pon_traz_as_11_onts() {
+        let t = transporte();
+        let r = bloquear(t.exec(CanonicalCmd::ListOnus {
+            olt: OltId::novo("olt-7360-1"),
+            pon: Some(PonRef::new(1, 1, 1, 1)),
+            filtro: None,
+            segmento: SegmentoOnu::Todas,
+            page: Page::primeira(100),
+            ordenar_por: OrdemOnu::Sn,
+        }))
+        .expect("list_onus");
+        match r {
+            CanonicalResult::Onus { itens, total } => {
+                assert_eq!(total, 11);
+                assert_eq!(itens.len(), 11);
+                assert!(itens.iter().all(|o| o.estado == OnuEstado::Online));
+                assert_eq!(itens[0].distancia_m, Some(2000));
+                assert!(itens.iter().any(|o| o.id.as_str() == "ont-1-1-1-1-125"));
+            }
+            outro => panic!("esperava Onus, veio {}", outro.tipo()),
+        }
+    }
+
+    #[test]
+    fn list_onus_sem_pon_e_recusado() {
+        let t = transporte();
+        let e = bloquear(t.exec(CanonicalCmd::ListOnus {
+            olt: OltId::novo("olt-7360-1"),
+            pon: None,
+            filtro: None,
+            segmento: SegmentoOnu::Todas,
+            page: Page::primeira(100),
+            ordenar_por: OrdemOnu::Sn,
+        }))
+        .expect_err("sem pon o adaptador não varre");
+        assert!(matches!(e, TransportError::NaoSuportado { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn perfis_de_banda_e_shaper() {
+        let t = transporte();
+        let bw = bloquear(t.exec(CanonicalCmd::ListProfiles {
+            source: SourceId::novo("lab-nokia-1"),
+            kind: ProfileKind::Bandwidth,
+        }))
+        .expect("bandwidth");
+        let CanonicalResult::Profiles(p) = bw else { panic!("profiles") };
+        assert_eq!(p.len(), 21);
+        let sh = bloquear(t.exec(CanonicalCmd::ListProfiles {
+            source: SourceId::novo("lab-nokia-1"),
+            kind: ProfileKind::Line,
+        }))
+        .expect("shaper");
+        let CanonicalResult::Profiles(p) = sh else { panic!("profiles") };
+        assert_eq!(p.len(), 11);
+        assert!(p.iter().all(|x| x.kind == ProfileKind::Line));
+    }
+
+    #[test]
+    fn olt_info_conta_os_slots() {
+        let t = transporte();
+        let r = bloquear(t.exec(CanonicalCmd::GetOltInfo { olt: OltId::novo("olt-7360-1") })).expect("olt");
+        let CanonicalResult::Olt(o) = r else { panic!("olt") };
+        assert_eq!(o.slots, 13);
+    }
+
+    #[test]
+    fn operacao_sem_comando_medido_e_recusada() {
+        let t = transporte();
+        let e = bloquear(t.exec(CanonicalCmd::BuscarOnu {
+            source: SourceId::novo("lab-nokia-1"),
+            criterio: gpon_transport::CriterioBusca::Sn,
+            valor: "ALCL:00000005".into(),
+        }))
+        .expect_err("find_onu_by_sn não tem comando único");
+        assert!(matches!(e, TransportError::NaoSuportado { .. }), "{e:?}");
+    }
+}

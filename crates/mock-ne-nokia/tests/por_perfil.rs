@@ -9,11 +9,12 @@ use gpon_transport::{
     AuthMode, CanonicalCmd, CanonicalResult, CriterioBusca, OltId, OnuId, OrdemOnu, Page, PonRef,
     ProfileKind, SegmentoOnu, SourceId, Transport,
 };
-use mock_ne_huawei::{Fixture, ModeloNe};
+use mock_ne_nokia::{Fixture, ModeloNe};
 use std::collections::BTreeSet;
 
 struct Expectativa {
     modelo: &'static str,
+    vendor: &'static str,
     slots: u16,
     split: u8,
     pons: usize,
@@ -24,8 +25,19 @@ struct Expectativa {
 
 fn expectativa(m: ModeloNe) -> Expectativa {
     match m {
+        ModeloNe::Nokia7360 => Expectativa {
+            modelo: "7360 ISAM FX-8",
+            vendor: "Nokia",
+            slots: 13,
+            split: 128,
+            pons: 1,
+            onus: 11,
+            perfil_line: "HSI_1G_DOWN",
+            alarmes: 1,
+        },
         ModeloNe::Ma5800 => Expectativa {
             modelo: "MA5800-X7",
+            vendor: "Huawei",
             slots: 17,
             split: 128,
             pons: 2,
@@ -35,6 +47,7 @@ fn expectativa(m: ModeloNe) -> Expectativa {
         },
         ModeloNe::Ma5600t => Expectativa {
             modelo: "MA5600T",
+            vendor: "Huawei",
             slots: 16,
             split: 64,
             pons: 2,
@@ -94,7 +107,7 @@ fn verifica_op03_list_olts(f: &Fixture, e: &Expectativa) {
         CanonicalResult::Olts(v) => {
             assert_eq!(v.len(), 1);
             assert_eq!(v[0].modelo, e.modelo, "modelo do perfil");
-            assert_eq!(v[0].vendor, "Huawei");
+            assert_eq!(v[0].vendor, e.vendor, "fabricante do perfil");
         }
         outro => panic!("esperava Olts, veio {}", outro.tipo()),
     }
@@ -396,6 +409,7 @@ macro_rules! suite_do_perfil {
     };
 }
 
+suite_do_perfil!(perfil_nokia7360, ModeloNe::Nokia7360);
 suite_do_perfil!(perfil_ma5800, ModeloNe::Ma5800);
 suite_do_perfil!(perfil_ma5600t, ModeloNe::Ma5600t);
 

@@ -4,7 +4,7 @@
 //! Serve para (a) provar o contrato e (b) alimentar a UI enquanto a Fase 1 não tem fixtures reais.
 //!
 //! O que ele **não** faz: simular latência, erro de firmware ou concorrência de rede. Isso é
-//! trabalho do `mock-ne-huawei` com fixtures (passo 3b) e, na rede de verdade, da Fase 2.
+//! trabalho do `mock-ne-nokia` com fixtures (passo 3b) e, na rede de verdade, da Fase 2.
 
 use crate::cmd::{
     CanonicalCmd, CriterioBusca, OltId, OnuId, OrdemOnu, Page, PonRef, ProfileKind, SegmentoOnu,

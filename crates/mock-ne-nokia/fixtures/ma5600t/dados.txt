@@ -1,4 +1,4 @@
-# FIXTURE — perfil MA5600T (mock-ne-huawei)
+# FIXTURE — perfil MA5600T (mock-ne-nokia)
 #
 # Mesmo formato do perfil MA5800 (ver fixtures/ma5800/dados.txt para a legenda dos campos).
 # O que muda entre famílias: números do equipamento, perfis disponíveis e o catálogo MML —

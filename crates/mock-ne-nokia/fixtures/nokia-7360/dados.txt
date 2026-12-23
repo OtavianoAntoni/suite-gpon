@@ -1,0 +1,55 @@
+# FIXTURE — perfil nokia-7360 (piloto A — 5520 AMS / 7360 ISAM FX)
+#
+# ORIGEM: coleta read-only de 23/12/2026 num 7360 ISAM FX-8 real (telnet/CLI no NE + NBI do AMS 9.7).
+# ANONIMIZADA: IPs, nome do NE, seriais e descritores de cliente foram trocados por valores de
+# laboratório. Os FORMATOS e os números de campo (slots, ONTs por PON, índices com buracos,
+# distâncias, perfis de QoS) são os medidos no NE — é isso que esta fixture protege.
+#
+# Formato: uma linha por registro, campos separados por "|", primeiro campo = tipo.
+#   fonte|id=..|rotulo=..|host=..|protocolo=..|credencial_ref=..
+#   olt|id=..|fonte=..|vendor=..|modelo=..|serial=..|ip=..|sw=..|uptime=..|slots=..|temp=..
+#   pon|olt=..|rack=..|subrack=..|slot=..|porta=..|tech=gpon|up=0|1|split=..|onus=..
+#   onu|id=..|olt=..|rack=..|subrack=..|slot=..|porta=..|sn=..|hw=..|sw=..|vendor=..|nome=..|desc=..|estado=..|dist=..
+#   perfil|nome=..|kind=line|dba|bandwidth|qinq|vlan|voip|onu_type|capability_set|versao=..
+#   alarme|id=..|sev=critical|major|minor|warning|info|olt=..|objeto=..|tipo=..|primeira=..|ultima=..|ack=0|1
+
+fonte|id=lab-nokia-1|rotulo=Laboratório 7360 FX-8|host=10.0.0.20|protocolo=telnet+cli|credencial_ref=cofre://lab-nokia-1
+
+# 7360 ISAM FX-8: 13 slots (8 fglt-b em lt:1/1/1..8 + acu:1/1 ngfc-e + nt-a fant-f + 2 vlt vazios)
+olt|id=olt-7360-1|fonte=lab-nokia-1|vendor=Nokia|modelo=7360 ISAM FX-8|serial=ALCL00000001|ip=10.0.0.11|sw=L6GPAA62.746|uptime=259200|slots=13|temp=45
+
+# PON medida: 11 ONTs, índices com BURACOS (5, 6, 8, 9, 16, 18, 19, 125, 126, 127, 128)
+pon|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|tech=gpon|up=1|split=128|onus=11
+
+onu|id=ont-1-1-1-1-5|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=ALCL:00000005|hw=G-010G|sw=|vendor=Alcatel-Lucent|nome=cliente-0001|desc=portaria|estado=online|dist=2000
+onu|id=ont-1-1-1-1-6|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=ALCL:00000006|hw=G-010G|sw=|vendor=Alcatel-Lucent|nome=cliente-0002|desc=recepcao|estado=online|dist=2000
+onu|id=ont-1-1-1-1-8|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=ALCL:00000008|hw=G-010G|sw=|vendor=Alcatel-Lucent|nome=cliente-0003|desc=|estado=online|dist=2600
+onu|id=ont-1-1-1-1-9|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=ALCL:00000009|hw=G-010G|sw=|vendor=Alcatel-Lucent|nome=cliente-0004|desc=|estado=online|dist=1800
+onu|id=ont-1-1-1-1-16|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=ALCL:00000016|hw=G-010G|sw=|vendor=Alcatel-Lucent|nome=cliente-0005|desc=|estado=online|dist=2400
+onu|id=ont-1-1-1-1-18|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=ALCL:00000018|hw=G-010G|sw=|vendor=Alcatel-Lucent|nome=cliente-0006|desc=|estado=online|dist=1600
+onu|id=ont-1-1-1-1-19|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=ALCL:00000019|hw=G-010G|sw=|vendor=Alcatel-Lucent|nome=cliente-0007|desc=|estado=online|dist=1500
+onu|id=ont-1-1-1-1-125|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=ZTEG:00000125|hw=ZNID-GPON|sw=|vendor=ZTE|nome=cliente-0008|desc=|estado=online|dist=1700
+onu|id=ont-1-1-1-1-126|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=HWTC:00000126|hw=HG8010H|sw=|vendor=Huawei|nome=cliente-0009|desc=|estado=online|dist=2700
+onu|id=ont-1-1-1-1-127|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=HWTC:00000127|hw=HG8010H|sw=|vendor=Huawei|nome=cliente-0010|desc=|estado=online|dist=2900
+onu|id=ont-1-1-1-1-128|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=HWTC:00000128|hw=HG8010H|sw=|vendor=Huawei|nome=cliente-0011|desc=|estado=online|dist=2500
+
+# Perfis de banda medidos no NE (up = bandwidth/DBA; down = shaper/line)
+perfil|nome=HSI_1M_UP|kind=bandwidth|versao=1
+perfil|nome=HSI_10M_UP|kind=bandwidth|versao=1
+perfil|nome=HSI_15M_UP|kind=bandwidth|versao=1
+perfil|nome=HSI_50M_UP|kind=bandwidth|versao=1
+perfil|nome=HSI_100M_UP|kind=bandwidth|versao=1
+perfil|nome=HSI_300M_UP|kind=bandwidth|versao=1
+perfil|nome=HSI_1G_UP|kind=bandwidth|versao=1
+perfil|nome=INT6_1G_UP|kind=bandwidth|versao=1
+perfil|nome=VOIP_1M_UP|kind=bandwidth|versao=1
+perfil|nome=VOIP_UP_512K|kind=bandwidth|versao=1
+perfil|nome=VOIP_UP_1024K|kind=bandwidth|versao=1
+perfil|nome=IPTV_10M_UP|kind=bandwidth|versao=1
+perfil|nome=HSI_10M_DOWN|kind=line|versao=1
+perfil|nome=HSI_100M_DOWN|kind=line|versao=1
+perfil|nome=HSI_300M_DOWN|kind=line|versao=1
+perfil|nome=HSI_1G_DOWN|kind=line|versao=1
+
+# Alarme de LABORATÓRIO (a PON medida não estava alarmada quando foi lida; este exercita list_alarms)
+alarme|id=ALM-7360-1|sev=major|olt=olt-7360-1|objeto=1/1/1/1/5|tipo=LOS|primeira=2026-12-23T12:00:00-03:00|ultima=2026-12-23T12:00:00-03:00|ack=0

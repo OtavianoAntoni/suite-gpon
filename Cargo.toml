@@ -4,8 +4,9 @@ members = [
     "crates/domain",
     "crates/transport",
     "crates/tl1",
+    "crates/nokia-cli",
     "crates/cofre",
-    "crates/mock-ne-huawei",
+    "crates/mock-ne-nokia",
     "src-tauri",
 ]
 

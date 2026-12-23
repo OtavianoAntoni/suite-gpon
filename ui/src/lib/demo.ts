@@ -28,7 +28,7 @@ const FONTE: Fonte = {
 	modelo: 'MA5800-X7',
 	host: '10.0.0.10',
 	protocolo: 'ssh',
-	modulo: 'C'
+	modulo: 'A'
 };
 
 const OLT: Olt = {
@@ -167,7 +167,7 @@ export const ponteDemo: Ponte = {
 			total: itens.length,
 			itens,
 			aviso: sem ? `${sem} ONU(s) sem hora de registro informada pelo NE` : null,
-			modulo: 'C'
+			modulo: 'A'
 		};
 	},
 	async buscar(_fonte, criterio, valor): Promise<Busca> {
@@ -186,7 +186,7 @@ export const ponteDemo: Ponte = {
 			valor,
 			itens,
 			aviso: itens.length > 1 ? `ALIAS não é único: ${itens.length} ONUs atendem a este texto` : null,
-			modulo: 'C'
+			modulo: 'A'
 		};
 	},
 	async alarmes(): Promise<Alarme[]> {
@@ -254,7 +254,7 @@ export const ponteDemo: Ponte = {
 			sem_hora: ONUS.length - comHora,
 			maior_cluster: c.reduce((n, g) => Math.max(n, g.tamanho), 0),
 			clusters: c,
-			modulo: 'C'
+			modulo: 'A'
 		};
 	}
 };

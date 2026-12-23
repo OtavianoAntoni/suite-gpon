@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<runtime-data  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="file:cli_show_output.xsd" display-level="normal">
+  <hierarchy name="show" type="static">
+    <hierarchy name="equipment" type="static">
+      <hierarchy name="ont" type="static">
+        <hierarchy name="status" type="static">
+          <hierarchy name="pon" type="static">
+            <hier-id name="pon" is-named="no" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</hier-id>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/5</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">ALCL:00000005</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-28.8</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">2.0</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0005</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0005</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/6</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">ALCL:00000006</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-22.7</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">2.0</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0006</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0006</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/8</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">ALCL:00000008</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-25.5</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">2.6</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0008</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0008</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/9</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">ALCL:00000009</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-22.5</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">1.8</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0009</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0009</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/16</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">ALCL:00000016</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-23.8</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">2.4</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0016</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0016</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/18</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">ALCL:00000018</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-23.4</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">1.6</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0018</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0018</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/19</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">ALCL:00000019</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-23.1</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">1.5</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0019</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0019</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/125</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">ZTEG:00000125</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-24.0</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">1.7</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0125</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0125</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/126</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">HWTC:00000126</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-23.1</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">2.7</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0126</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0126</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/127</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">HWTC:00000127</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-23.5</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">2.9</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0127</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0127</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+            <instance>
+              <res-id name="pon" short-name="pon" type="Gpon::LegacyPonIdGpon::LegacyPonId">1/1/1/1</res-id>
+              <res-id name="ont" short-name="ont" type="Gpon::OntIndex">1/1/1/1/128</res-id>
+              <info name="sernum" short-name="sernum" type="Gpon::SerNum2">HWTC:00000128</info>
+              <info name="admin-status" short-name="admin-status" type="Itf::ifAdminStatus">up</info>
+              <info name="oper-status" short-name="oper-status" type="Itf::ifAdminStatus">up</info>
+              <info name="olt-rx-sig-level(dbm)" short-name="olt-rx-sig-level(dbm)" type="Gpon::OntOltRxSignalLevel">-26.0</info>
+              <info name="ont-olt-distance(km)" short-name="ont-olt-distance(km)" type="Gpon::OntOltDist">2.5</info>
+              <info name="desc1" short-name="desc1" type="Gpon::Desc">cliente-0128</info>
+              <info name="desc2" short-name="desc2" type="Gpon::Desc">cliente-0128</info>
+              <info name="hostname" short-name="hostname" type="Gpon::HostName">undefined</info>
+            </instance>
+          </hierarchy>
+        </hierarchy>
+      </hierarchy>
+    </hierarchy>
+  </hierarchy>
+</runtime-data>

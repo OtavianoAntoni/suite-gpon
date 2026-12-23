@@ -442,7 +442,7 @@
 
 		<div class="modulos" aria-label="Origem dos comandos">
 			{#each ['A', 'B', 'C', 'D'] as m}
-				<span class="modulo" class:ativo={m === 'C'} title={m === 'C' ? 'mock-ne-huawei (Fase 1)' : 'sem fonte configurada'}>
+				<span class="modulo" class:ativo={m === 'A'} title={m === 'A' ? 'mock-ne-nokia (Fase 1 · piloto A)' : 'sem fonte configurada'}>
 					{m}
 				</span>
 			{/each}
@@ -597,7 +597,7 @@
 				<section class="busca-caixa">
 					<header class="linha">
 						<strong>busca por {criterio}</strong>
-						<span class="badge">via C</span>
+						<span class="badge">via A</span>
 						<button class="link" onclick={() => ((busca = null), (erroBusca = null))}>fechar</button>
 					</header>
 					{#if erroBusca}
@@ -629,7 +629,7 @@
 					<section class="detalhe">
 						<header class="cabecalho">
 							<h1>{oltSel.modelo} · {oltSel.id}</h1>
-							<span class="badge">via C · E</span>
+							<span class="badge">via A · E</span>
 						</header>
 						{#if oltDetalhe}
 							<dl class="campos">
@@ -823,7 +823,7 @@
 					<section class="detalhe">
 						<header class="cabecalho">
 							<h1>{onuSel.nome || onuSel.sn}</h1>
-							<span class="badge">via C · E</span>
+							<span class="badge">via A · E</span>
 							<button class="link" onclick={() => (onuSel = null)}>← voltar para a PON</button>
 						</header>
 						<dl class="campos">
@@ -872,7 +872,7 @@
 					<p class="vazio">selecione uma PON na árvore para ver as quedas agrupadas.</p>
 				{/if}
 			{:else if area === 'alarmes'}
-				<header class="cabecalho"><h1>Alarmes</h1><span class="badge">via C</span></header>
+				<header class="cabecalho"><h1>Alarmes</h1><span class="badge">via A</span></header>
 				{#if !alarmes.length}
 					<p class="vazio">nenhum alarme ativo na fonte selecionada.</p>
 				{:else}

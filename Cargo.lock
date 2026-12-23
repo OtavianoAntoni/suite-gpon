@@ -1165,6 +1165,14 @@ name = "gpon-domain"
 version = "0.1.0"
 
 [[package]]
+name = "gpon-nokia-cli"
+version = "0.1.0"
+dependencies = [
+ "gpon-domain",
+ "gpon-transport",
+]
+
+[[package]]
 name = "gpon-tl1"
 version = "0.1.0"
 dependencies = [
@@ -1858,7 +1866,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mock-ne-huawei"
+name = "mock-ne-nokia"
 version = "0.1.0"
 dependencies = [
  "gpon-domain",
@@ -3019,7 +3027,7 @@ dependencies = [
  "gpon-domain",
  "gpon-transport",
  "keyring",
- "mock-ne-huawei",
+ "mock-ne-nokia",
  "serde",
  "serde_json",
  "tauri",

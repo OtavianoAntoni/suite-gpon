@@ -1,4 +1,4 @@
-# FIXTURE — perfil MA5800 (mock-ne-huawei)
+# FIXTURE — perfil MA5800 (mock-ne-nokia)
 #
 # Formato: uma linha por registro, campos separados por "|", primeiro campo = tipo.
 #   fonte|id=..|rotulo=..|host=..|protocolo=..|credencial_ref=..

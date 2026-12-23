@@ -44,8 +44,8 @@ Sem exceção autorizada até o momento. Soma-se à R1: consultar não autoriza 
 - Substitui 4 clientes legados: A = Nokia/ALU 5520 AMS · B = ZTE U31 · C = Huawei U2000 ·
   D = FiberHome UNM2000. Stack Rust + Tauri 2 + SvelteKit/Svelte 5.
 - Decisões que sobrepõem a SPEC: `docs/DECISOES.md` (errata > SPEC; medição não muda por decisão).
-- Piloto do adaptador = **A (Nokia, TL1)**; a UI espelha o AMS. O código ainda é C/Huawei até a
-  evidência de A virar fixture.
+- Piloto do adaptador = **A (Nokia, TL1 + CLI-XML)**; a UI espelha o AMS. O código já é A: fixture
+  `nokia-7360` no `mock-ne-nokia` e `PHASE1_MODULE = Module::A` (23/12/2026).
 - Restrições de ouro: sem runtime dos legados · sem credencial em arquivo (cofre) · UI sem
   animação (o build quebra) · Fases 0–1 com testes 100% mock.
 - Estilo de trabalho do dono: respostas curtas em pt-BR com comando + saída real; sem roteiro de

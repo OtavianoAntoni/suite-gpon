@@ -1,22 +1,22 @@
-//! `mock-ne-huawei` — o "NE" das Fases 0 e 1, por linha de comando.
+//! `mock-ne-nokia` — o "NE" das Fases 0 e 1, por linha de comando.
 //!
-//!   mock-ne-huawei                     lista os perfis de fixture disponíveis
-//!   mock-ne-huawei --model ma5800      carrega o perfil e mostra o que ele contém
-//!   mock-ne-huawei --model ma5600t --catalogo   imprime o dicionário MML do perfil
+//!   mock-ne-nokia                     lista os perfis de fixture disponíveis
+//!   mock-ne-nokia --model nokia-7360   carrega o piloto A e mostra o que ele contém
+//!   mock-ne-nokia --model ma5600t --catalogo   imprime o dicionário MML do perfil
 //!
 //! Não abre porta e não fala rede: nesta fase o mock é carga em memória (decisão do dono,
 //! 2026-10-17). O servidor SSH/SNMP de verdade é Fase 2, contra OLT de laboratório.
 
 use gpon_transport::testing::bloquear;
 use gpon_transport::{CanonicalCmd, CanonicalResult, Transport};
-use mock_ne_huawei::{Fixture, ModeloNe, PERFIS};
+use mock_ne_nokia::{Fixture, ModeloNe, PERFIS};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
         println!("perfis disponíveis: {}", PERFIS.join(", "));
-        println!("uso: mock-ne-huawei --model <perfil> [--catalogo]");
+        println!("uso: mock-ne-nokia --model <perfil> [--catalogo]");
         return;
     }
 

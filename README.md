@@ -17,23 +17,29 @@ crates/
   domain/              modelo canônico — Rust puro, sem Tauri, sem I/O, sem dependência
     src/entities.rs      18 entidades, com a evidência de disco de cada uma
     src/ops.rs           as 33 operações canônicas + nível de evidência por módulo (E/P/?/—)
-    src/phase1.rs        escopo da Fase 1: 12 leituras + 4 escritas, módulo piloto C
+    src/phase1.rs        escopo da Fase 1: 12 leituras + 4 escritas, módulo piloto A (Nokia)
     tests/spec_sync.rs   reabre a spec e compara tabela por tabela com o código
   transport/           contrato de execução — Rust puro, sem dependência
     src/lib.rs           trait Transport (async, futuro boxeado, std-only)
     src/cmd.rs           os 16 comandos canônicos da Fase 1, com payloads tipados
     src/result.rs        resultados tipados (Olt, Onu, PonPort, Alarm, WriteAck...)
     src/error.rs         TransportError: NaoSuportado/NaoEncontrado/FalhaDoNe/Rede/RespostaInvalida
-    src/testing.rs       InMemoryTransport — o "NE" das Fases 0/1, com os dois perfis de fixture
+    src/testing.rs       InMemoryTransport — o "NE" das Fases 0/1, com os perfis de fixture
     src/analise.rs       agrupar_massiva() + parser RFC3339 próprio (agrupa quedas por janela)
     tests/list_olts_in_memory.rs
     tests/busca_ordem_volume.rs   busca por SN/ALIAS, ordem por queda, lista vazia, 1024 ONUs
-  mock-ne-huawei/      o "NE" das Fases 0/1 — fixtures por família (MA5800 e MA5600T)
+  mock-ne-nokia/       o "NE" das Fases 0/1 — fixtures por perfil (nokia-7360 piloto A; ma5800/ma5600t módulo C)
     fixtures/ma5800/     dados.txt + catalogo_mml.txt (dicionário MML desta família)
     fixtures/ma5600t/    dados.txt + catalogo_mml.txt
     src/lib.rs           carrega a fixture no InMemoryTransport e valida campo a campo
     src/bin/             CLI: --model ma5800|ma5600t [--catalogo]
     tests/por_perfil.rs  os 16 comandos rodando DUAS vezes (um teste por op × perfil)
+tl1/                 codec TL1 (GR-833) + ReplayTransport do módulo A (sem rede)
+nokia-cli/           adaptador A por CLI (telnet 23): parsers do xml/tabelas, sessão e CliTransport
+  src/parse.rs         show equipment ont status|optics xml, show equipment slot, qos profiles flat
+  src/sessao.rs        login por prompt, paging, R1 em código (::ALL::/wildcard recusados)
+  src/transport.rs     CliTransport: ListOnus (por PON), GetOltInfo, ListProfiles
+  fixtures/            saídas reais de 23/12/2026, anonimizadas
 cofre/               contrato do cofre de credenciais — sem dependência (Segredo não vaza em log)
 src-tauri/             casca desktop (comandos Tauri 2 + capabilities mínimas)
   src/ne.rs            ponte UI↔NE: comandos sobre CanonicalCmd + DTOs (lógica em funções *_de)
@@ -91,7 +97,7 @@ GPON_SPEC=/caminho/para/SPEC.md cargo test -p gpon-domain
 |---|---|---|
 | 1 | Esqueleto Tauri 2.x + SvelteKit/Svelte 5 + Bits UI, tema e tokens | **pronto** — UI builda, tema claro/escuro persistido, casca Rust compila |
 | 2 | Core de domínio + trait `Transport` + manifesto de capacidades | **domínio e `Transport` prontos e testados**; falta o `capabilities.toml` |
-| 3 | `mock-ne-huawei` com os 2 perfis (`ma5800` / `ma5600t`) | **pronto** — fixtures por família, catálogo MML por perfil, 32 testes (16 operações × 2 perfis) + busca por critério, ordem por hora de queda, volume de 1024 ONUs e fixture inválida |
+| 3 | `mock-ne-nokia` com 3 perfis (`nokia-7360` piloto A, `ma5800`, `ma5600t`) | **pronto** — fixtures por perfil (nokia-7360 montada de coleta real de 23/12/2026), catálogo por perfil, 48 testes (16 operações × 3 perfis) + busca por critério, ordem por hora de queda, volume de 1024 ONUs e fixture inválida |
 | 4 | As 12 leituras da §7.1 ligadas na UI | **parcial** — 6 ligadas com dado real (fontes, OLTs, PONs, ONUs, busca, alarmes) + a análise de massiva; faltam detalhe de ONU/OLT e export de inventário |
 | 5 | Escritas seguras (reset, descrição) | **pronto no núcleo e na tela** — cofre real, prévia obrigatória, token de uso único (120 s), auditoria JSONL |
 | 6 | Badge "via {módulo}" (§3.4) + painel F1 (§5.1) | **parcial** — badge nas telas; F1 com o resumo do escopo |
@@ -99,10 +105,10 @@ GPON_SPEC=/caminho/para/SPEC.md cargo test -p gpon-domain
 ### O mock, por linha de comando
 
 ```bash
-cargo run -q -p mock-ne-huawei --                          # lista os perfis
-cargo run -q -p mock-ne-huawei -- --model ma5800           # resumo + self-test do perfil
-cargo run -q -p mock-ne-huawei -- --model ma5600t --catalogo   # + dicionário MML da família
-cargo run -q -p mock-ne-huawei -- --model xyz              # erro de perfil desconhecido (exit 2)
+cargo run -q -p mock-ne-nokia --                          # lista os perfis
+cargo run -q -p mock-ne-nokia -- --model nokia-7360        # resumo + self-test do piloto A
+cargo run -q -p mock-ne-nokia -- --model ma5800 --catalogo   # + dicionário da família
+cargo run -q -p mock-ne-nokia -- --model xyz              # erro de perfil desconhecido (exit 2)
 ```
 
 As fixtures são texto simples (`tipo|campo=valor|...`, uma linha por registro). O que muda entre

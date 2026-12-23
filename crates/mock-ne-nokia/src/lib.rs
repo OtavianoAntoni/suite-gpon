@@ -1,8 +1,9 @@
-//! `mock-ne-huawei` — o "NE" das Fases 0 e 1, agora dirigido por **fixtures por perfil**.
+//! `mock-ne-nokia` — o "NE" das Fases 0 e 1, agora dirigido por **fixtures por perfil**.
 //!
-//! Decisão P4 (§0.2): o mock nasce com **duas famílias** — MA5800 e MA5600T — e o perfil entra como
-//! **parâmetro**, não como `cfg!`. O que realmente muda entre famílias é (a) os números do
-//! equipamento e (b) o **dicionário MML**; o transporte e o contrato canônico são os mesmos.
+//! Decisão P4 (§0.2) + decisão do piloto A: o mock tem **três perfis** — nokia-7360 (piloto A) e as
+//! duas famílias Huawei (MA5800/MA5600T, módulo C) — e o perfil entra como **parâmetro**, não como
+//! `cfg!`. O que muda entre perfis é (a) os números do equipamento e (b) o **dicionário** de
+//! comandos; o transporte e o contrato canônico são os mesmos.
 //!
 //! O transporte continua sendo o [`InMemoryTransport`] do crate `gpon-transport`: as fixtures são
 //! a *carga* dele. Trocar fixture por rede, na Fase 2, não toca em quem consome o contrato.
@@ -17,11 +18,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
-/// Perfis de fixture disponíveis (P4: as duas famílias).
-pub const PERFIS: [&str; 2] = ["ma5800", "ma5600t"];
+/// Perfis de fixture disponíveis (P4: duas famílias Huawei + o piloto A).
+pub const PERFIS: [&str; 3] = ["nokia-7360", "ma5800", "ma5600t"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeloNe {
+    /// Piloto A — 7360 ISAM FX (fixture montada com dado real de campo, anonimizado).
+    Nokia7360,
     Ma5800,
     Ma5600t,
 }
@@ -30,6 +33,7 @@ impl ModeloNe {
     /// Converte o argumento de linha de comando (`--model ma5800`).
     pub fn do_arg(s: &str) -> Result<Self, String> {
         match s.trim().to_ascii_lowercase().as_str() {
+            "nokia-7360" | "nokia" => Ok(Self::Nokia7360),
             "ma5800" => Ok(Self::Ma5800),
             "ma5600t" => Ok(Self::Ma5600t),
             outro => Err(format!(
@@ -41,13 +45,23 @@ impl ModeloNe {
 
     pub fn perfil(self) -> &'static str {
         match self {
+            Self::Nokia7360 => "nokia-7360",
             Self::Ma5800 => "ma5800",
             Self::Ma5600t => "ma5600t",
         }
     }
 
-    pub fn todos() -> [ModeloNe; 2] {
-        [Self::Ma5800, Self::Ma5600t]
+    /// Módulo (A/B/C/D) que este perfil representa. O módulo entra no transporte — é o que
+    /// vira a badge "via {módulo}" e o que a Fase 1 usa como piloto.
+    pub fn modulo(self) -> Module {
+        match self {
+            Self::Nokia7360 => Module::A,
+            Self::Ma5800 | Self::Ma5600t => Module::C,
+        }
+    }
+
+    pub fn todos() -> [ModeloNe; 3] {
+        [Self::Nokia7360, Self::Ma5800, Self::Ma5600t]
     }
 }
 
@@ -110,9 +124,12 @@ const DADOS_MA5800: &str = include_str!("../fixtures/ma5800/dados.txt");
 const CATALOGO_MA5800: &str = include_str!("../fixtures/ma5800/catalogo_mml.txt");
 const DADOS_MA5600T: &str = include_str!("../fixtures/ma5600t/dados.txt");
 const CATALOGO_MA5600T: &str = include_str!("../fixtures/ma5600t/catalogo_mml.txt");
+const DADOS_NOKIA: &str = include_str!("../fixtures/nokia-7360/dados.txt");
+const CATALOGO_NOKIA: &str = include_str!("../fixtures/nokia-7360/catalogo_mml.txt");
 
 fn textos_embutidos(modelo: ModeloNe) -> (&'static str, &'static str) {
     match modelo {
+        ModeloNe::Nokia7360 => (DADOS_NOKIA, CATALOGO_NOKIA),
         ModeloNe::Ma5800 => (DADOS_MA5800, CATALOGO_MA5800),
         ModeloNe::Ma5600t => (DADOS_MA5600T, CATALOGO_MA5600T),
     }
@@ -253,7 +270,8 @@ impl Fixture {
         catalogo_mml: BTreeMap<String, String>,
         nome_arq: String,
     ) -> Result<Self, ErroFixture> {
-        let mut t = InMemoryTransport::new(Module::C);
+        // O módulo segue o perfil: nokia-7360 é o piloto A; MA5800/MA5600T são o mock do módulo C.
+        let mut t = InMemoryTransport::new(modelo.modulo());
 
         for (n, linha) in linhas {
             let (tipo, c) = separar(&linha);

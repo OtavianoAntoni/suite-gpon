@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<runtime-data  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="file:cli_show_output.xsd" display-level="normal">
+  <hierarchy name="show" type="static">
+    <hierarchy name="equipment" type="static">
+      <hierarchy name="ont" type="static">
+        <hierarchy name="optics" type="static">
+          <hier-id name="ont-idx" is-named="no" type="Gpon::OntIndexGpon::OntIndex">1/1/1/1/5</hier-id>
+          <instance>
+            <res-id name="ont-idx" short-name="ont-idx" type="Gpon::OntIndexGpon::OntIndex">1/1/1/1/5</res-id>
+            <info name="rx-signal-level" short-name="rx-signal-level" type="Gpon::OntOpticalSignalLevel">-24.560</info>
+            <info name="tx-signal-level" short-name="tx-signal-level" type="Gpon::OntOpticalSignalLevel">2.344</info>
+            <info name="ont-temperature" short-name="ont-temperature" type="Gpon::OntTemperature">63.898</info>
+            <info name="ont-voltage" short-name="ont-voltage" type="Gpon::OntVoltage">3.32</info>
+            <info name="laser-bias-curr" short-name="laser-bias-curr" type="Gpon::OntLaserBias">13098.0</info>
+            <info name="olt-rx-sig-level" short-name="olt-rx-sig-level" type="Gpon::OntOltRxSignalLevel">-29.2</info>
+          </instance>
+        </hierarchy>
+      </hierarchy>
+    </hierarchy>
+  </hierarchy>
+</runtime-data>

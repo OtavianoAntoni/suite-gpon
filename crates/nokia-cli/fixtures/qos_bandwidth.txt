@@ -1,0 +1,21 @@
+configure qos profiles bandwidth HSI_1G_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 1024000 delay-tolerance 32
+configure qos profiles bandwidth HSI_1M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 3088
+configure qos profiles bandwidth HSI_2M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 23306
+configure qos profiles bandwidth HSI_3M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 3600
+configure qos profiles bandwidth HSI_5M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 6000
+configure qos profiles bandwidth HSI_10M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 12000 delay-tolerance 32 dbru disable
+configure qos profiles bandwidth HSI_15M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 18000
+configure qos profiles bandwidth HSI_25M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 28000
+configure qos profiles bandwidth HSI_35M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 38000
+configure qos profiles bandwidth HSI_50M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 55000
+configure qos profiles bandwidth HSI_75M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 78000
+configure qos profiles bandwidth INT6_1G_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 4058292
+configure qos profiles bandwidth VOIP_1M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 1024 delay-tolerance 8
+configure qos profiles bandwidth HSI_100M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 108000
+configure qos profiles bandwidth HSI_150M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 160000
+configure qos profiles bandwidth HSI_200M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 216000
+configure qos profiles bandwidth HSI_300M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 312320
+configure qos profiles bandwidth HSI_500M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 512000 delay-tolerance 32 dbru disable
+configure qos profiles bandwidth IPTV_10M_UP committed-info-rate 0 assured-info-rate 0 excessive-info-rate 10240 delay-tolerance 32
+configure qos profiles bandwidth VOIP_UP_512K committed-info-rate 0 assured-info-rate 0 excessive-info-rate 0 delay-tolerance 8
+configure qos profiles bandwidth VOIP_UP_1024K committed-info-rate 1024 assured-info-rate 1024 excessive-info-rate 1024 delay-tolerance 8 dbru disable

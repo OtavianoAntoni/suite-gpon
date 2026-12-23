@@ -1,0 +1,11 @@
+configure qos profiles shaper HSI_1G_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 1024000 type singletokenbucketgpon
+configure qos profiles shaper HSI_10M_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 12800 type singletokenbucketgpon
+configure qos profiles shaper HSI_15M_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 301664 type singletokenbucketgpon
+configure qos profiles shaper HSI_25M_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 230500 type singletokenbucketgpon
+configure qos profiles shaper HSI_35M_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 38000 type singletokenbucketgpon
+configure qos profiles shaper HSI_50M_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 55000 type singletokenbucketgpon
+configure qos profiles shaper HSI_75M_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 78000 type singletokenbucketgpon
+configure qos profiles shaper HSI_100M_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 108000 type singletokenbucketgpon
+configure qos profiles shaper HSI_150M_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 160000 type singletokenbucketgpon
+configure qos profiles shaper HSI_200M_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 216000 type singletokenbucketgpon
+configure qos profiles shaper HSI_300M_DOWN committed-info-rate 0 committed-burst-size 0 excess-info-rate 312320 type singletokenbucketgpon

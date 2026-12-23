@@ -1,4 +1,4 @@
-//! Ponte entre a UI e o NE (Fases 0/1: o NE é o `mock-ne-huawei`, embutido no binário).
+//! Ponte entre a UI e o NE (Fases 0/1: o NE é o `mock-ne-nokia`, embutido no binário).
 //!
 //! Duas regras:
 //! - **Todo acesso passa por `CanonicalCmd`** — a UI nunca lê campo de struct direto do mock.
@@ -12,7 +12,7 @@ use gpon_transport::{
     CanonicalCmd, CanonicalResult, CriterioBusca, OltId, OnuId, OrdemOnu, Page, PonRef, SegmentoOnu,
     SourceId, Transport,
 };
-use mock_ne_huawei::{Fixture, ModeloNe};
+use mock_ne_nokia::{Fixture, ModeloNe};
 use crate::cofre_sistema::CofreDoSistema;
 use crate::guarda::{agora_utc, Auditoria, Guarda, Pedido, RegistroAuditoria, TipoEscrita};
 use gpon_cofre::{Cofre, Segredo};
@@ -36,13 +36,15 @@ pub struct Aplicacao {
 }
 
 impl Aplicacao {
-    /// Carrega os dois perfis das fixtures embutidas. Falhar aqui é bug de build, não de ambiente:
-    /// por isso o `expect` (e o CI roda este caminho nos testes).
+    /// Carrega os três perfis das fixtures embutidas (piloto A primeiro). Falhar aqui é bug de
+    /// build, não de ambiente: por isso o `expect` (e o CI roda este caminho nos testes).
     pub fn carregar() -> Self {
         let mut nes = Vec::new();
-        for (modelo, rotulo) in
-            [(ModeloNe::Ma5800, "lab-ma5800"), (ModeloNe::Ma5600t, "lab-ma5600t")]
-        {
+        for (modelo, rotulo) in [
+            (ModeloNe::Nokia7360, "lab-nokia-7360"),
+            (ModeloNe::Ma5800, "lab-ma5800"),
+            (ModeloNe::Ma5600t, "lab-ma5600t"),
+        ] {
             let f = Fixture::carregar_embutido(modelo).expect("fixture embutida inválida");
             let fonte = f.transporte.fontes[0].id.clone();
             nes.push(Ne {
@@ -252,7 +254,7 @@ fn onus_de(ne: &Ne, olt: &str, pon: Option<(u8, u8, u8, u8)>, filtro: Option<Str
                 aviso: (sem_hora > 0 && !itens.is_empty()).then(|| {
                     format!("{sem_hora} ONU(s) sem hora de queda informada pelo NE")
                 }),
-                modulo: "C".into(),
+                modulo: ne.transporte.module().tag().to_string(),
             })
         }
         outro => Err(format!("list_onus devolveu {}", outro.tipo())),
@@ -271,7 +273,7 @@ pub fn fontes_de(app: &Aplicacao) -> Vec<FonteDto> {
             modelo: ne.modelo.clone(),
             host: ne.transporte.fontes[0].host.clone(),
             protocolo: ne.transporte.fontes[0].protocolo.clone(),
-            modulo: "C".into(),
+            modulo: ne.transporte.module().tag().to_string(),
         })
         .collect()
 }
@@ -431,7 +433,7 @@ pub fn busca_de(
             valor: valor.into(),
             itens: vec![onu_dto(&o)],
             aviso: None,
-            modulo: "C".into(),
+            modulo: ne.transporte.module().tag().to_string(),
         }),
         Ok(CanonicalResult::Onus { itens, .. }) => Ok(BuscaDto {
             criterio: criterio.into(),
@@ -441,7 +443,7 @@ pub fn busca_de(
                 itens.len()
             )),
             itens: itens.iter().map(onu_dto).collect(),
-            modulo: "C".into(),
+            modulo: ne.transporte.module().tag().to_string(),
         }),
         Ok(outro) => Err(format!("busca devolveu {}", outro.tipo())),
         // "não achei" e "não existe nesta fase" são coisas diferentes para o operador.
@@ -505,7 +507,7 @@ pub fn massiva_de(
                     .collect(),
             })
             .collect(),
-        modulo: "C".into(),
+        modulo: ne.transporte.module().tag().to_string(),
     })
 }
 

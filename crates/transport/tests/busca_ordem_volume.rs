@@ -264,14 +264,32 @@ fn busca_por_sn_continua_funcionando_em_volume() {
 
 #[test]
 fn modulo_que_nao_serve_a_operacao_continua_recusando() {
-    // Guarda-corpo da §1.3 exercitado também na busca (A não tem `find_onu_by_sn`).
+    // Depois da medição de 23/12/2026, A passou a servir as 16 da Fase 1 (`find_onu_by_sn` = P,
+    // porque a SN aparece no XML por PON). O guarda-corpo da §1.3 continua sendo a tabela:
+    // `suportado()` do InMemoryTransport lê `evidence.of(module).is_usable()`. Segue valendo
+    // para as operações que não têm evidência nenhuma no módulo.
+    use gpon_domain::ops::{by_id, Evidence};
+    for (op, modulo) in [
+        ("cancel_task", Module::A),
+        ("remove_service", Module::A),
+        ("remove_service", Module::D),
+    ] {
+        assert_eq!(
+            by_id(op).unwrap().evidence.of(modulo),
+            Evidence::None,
+            "{op} em {} deveria seguir sem evidência",
+            modulo.tag()
+        );
+    }
+
+    // E a consequência prática: em A a busca agora passa pelo portão e cai na falta de dado
+    // (fonte vazia), não mais em `NaoSuportado`.
     let a = InMemoryTransport::new(Module::A);
     let e = bloquear(a.exec(CanonicalCmd::BuscarOnu {
         source: fonte(),
         criterio: CriterioBusca::Sn,
         valor: "QUALQUER".into(),
     }))
-    .expect_err("A não serve find_onu_by_sn");
-
-    assert!(matches!(e, TransportError::NaoSuportado { .. }), "veio {e:?}");
+    .expect_err("transporte vazio não tem a fonte");
+    assert!(!matches!(e, TransportError::NaoSuportado { .. }), "A serve find_onu_by_sn desde 23/12: {e:?}");
 }

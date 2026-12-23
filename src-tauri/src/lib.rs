@@ -4,7 +4,7 @@
 //! - **Nenhum dado canônico nasce aqui**: os comandos só *traduzem* o que `gpon-domain` já
 //!   declara e testa. Se um número aparecer em dois lugares, ele vai divergir.
 //! - **Nenhum runtime legado**: não há `Command::new`, nem ponte para os clientes antigos.
-//!   A Fase 0/1 fala com o `mock-ne-huawei` (ainda por vir) através do trait `Transport`.
+//!   A Fase 0/1 fala com o `mock-ne-nokia` (fixtures embutidas) através do trait `Transport`.
 
 mod cofre_sistema;
 mod guarda;
@@ -41,8 +41,8 @@ pub struct EscopoFase1Dto {
     modulo: String,
     leitura: Vec<String>,
     escrita: Vec<String>,
-    /// (operação, nível esperado em C) — o que a §7.2 mediu.
-    esperado_em_c: Vec<(String, String)>,
+    /// (operação, nível esperado no módulo piloto A) — o que a medição do REA sustenta.
+    esperado_no_piloto: Vec<(String, String)>,
 }
 
 #[tauri::command]
@@ -77,7 +77,7 @@ fn escopo_fase1() -> EscopoFase1Dto {
         modulo: PHASE1_MODULE.tag().to_string(),
         leitura: phase1::PHASE1_READS.iter().map(|s| s.to_string()).collect(),
         escrita: phase1::PHASE1_WRITES.iter().map(|s| s.to_string()).collect(),
-        esperado_em_c: phase1::phase1_expected_evidence_in_c()
+        esperado_no_piloto: phase1::phase1_expected_evidence_in_a()
             .iter()
             .map(|(id, e)| (id.to_string(), e.glyph().to_string()))
             .collect(),
@@ -146,8 +146,8 @@ mod tests {
         let escopo = escopo_fase1();
         assert_eq!(escopo.leitura.len(), 12);
         assert_eq!(escopo.escrita.len(), 4);
-        assert_eq!(escopo.esperado_em_c.len(), 16);
-        assert_eq!(escopo.modulo, "C");
+        assert_eq!(escopo.esperado_no_piloto.len(), 16);
+        assert_eq!(escopo.modulo, "A", "piloto é A — Nokia 5520 AMS (DECISOES 30/10)");
         assert_eq!(entidades_canonicas().len(), 18);
     }
 
@@ -159,14 +159,18 @@ mod tests {
         }
     }
 
-    /// O app carrega os dois perfis das fixtures **embutidas** — é isso que garante que o `.exe`
-    /// empacotado funcione sem a pasta `fixtures/` do lado.
+    /// O app carrega os perfis das fixtures **embutidas** — é isso que garante que o `.exe`
+    /// empacotado funcione sem a pasta `fixtures/` do lado. O primeiro é o piloto A (Nokia).
     #[test]
-    fn aplicacao_carrega_os_dois_perfis_do_binario() {
+    fn aplicacao_carrega_os_perfis_do_binario() {
         let app = ne::Aplicacao::carregar();
         let fontes = ne::fontes_de(&app);
-        assert_eq!(fontes.len(), 2);
-        assert!(fontes.iter().all(|f| f.modelo.starts_with("MA5")), "{:?}", fontes.iter().map(|f| &f.modelo).collect::<Vec<_>>());
+        assert_eq!(fontes.len(), 3, "nokia-7360 + ma5800 + ma5600t");
+        assert_eq!(fontes[0].perfil, "nokia-7360", "piloto A vem primeiro");
+        assert_eq!(fontes[0].modulo, "A", "a fonte do piloto é servida pelo módulo A");
+        assert_eq!(fontes[0].modelo, "7360 ISAM FX-8");
+        assert!(fontes[1..].iter().all(|f| f.modelo.starts_with("MA5") && f.modulo == "C"),
+            "{:?}", fontes[1..].iter().map(|f| (&f.modelo, &f.modulo)).collect::<Vec<_>>());
     }
 
     /// O caso de uso âncora, de ponta a ponta: lista da PON → clusters de queda.

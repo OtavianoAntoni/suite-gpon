@@ -1,12 +1,16 @@
-//! Escopo da **Fase 1** (módulo piloto **C — Huawei U2000**, ambiente 100% mock) — SPEC §7.1/§7.2.
+//! Escopo da **Fase 1** (módulo piloto **A — Nokia 5520 AMS**, ambiente 100% mock) — SPEC §7.1/§7.2.
 //!
 //! 12 leituras + 4 escritas = **16** operações distintas. (§7.1 registra que a v0.1 contava
 //! `list_alarms` duas vezes: o total distinto real era 15, não 16 — daí o teste de unicidade.)
+//!
+//! **Decisão do dono (30/10/2026, `docs/DECISOES.md`)**: o piloto é **A**, com TL1 direto no NE e
+//! CLI/XML por PON (medido 23/12/2026); a coluna de evidência de A continua sendo a medida pelo
+//! REA — nada é promovido por dedução.
 
 use crate::ops::{by_id, CanonicalOp, Evidence, Module};
 
 /// Módulo piloto decidido pelo dono (§0.2). Fases 0–1 não usam hardware real.
-pub const PHASE1_MODULE: Module = Module::C;
+pub const PHASE1_MODULE: Module = Module::A;
 
 /// As 12 leituras da Fase 1 (§7.1).
 pub const PHASE1_READS: [&str; 12] = [
@@ -47,6 +51,11 @@ pub fn phase1_expected_evidence_in_c() -> Vec<(&'static str, Evidence)> {
     phase1_ops().iter().map(|o| (o.id, o.evidence.of(Module::C))).collect()
 }
 
+/// Nível de evidência **no módulo piloto (A)** — é o que a tela mostra na Fase 1.
+pub fn phase1_expected_evidence_in_a() -> Vec<(&'static str, Evidence)> {
+    phase1_ops().iter().map(|o| (o.id, o.evidence.of(Module::A))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,9 +77,22 @@ mod tests {
     }
 
     #[test]
-    fn modulo_piloto_e_c_huawei() {
-        assert_eq!(PHASE1_MODULE, Module::C);
-        assert_eq!(PHASE1_MODULE.label(), "Huawei U2000");
+    fn modulo_piloto_e_a_nokia() {
+        assert_eq!(PHASE1_MODULE, Module::A);
+        assert_eq!(PHASE1_MODULE.label(), "AMS · Nokia 5520");
+    }
+
+    #[test]
+    fn em_a_fase_1_tem_8_e_8_p_depois_da_medicao_de_23_12() {
+        // Medição 23/12/2026 (TL1 por AID + CLI/XML por PON + NBI): 8 E e 8 P nas 16.
+        // As 4 escritas ficam em P (playbook documentado, não executado) — nada é promovido por dedução.
+        let ev = phase1_expected_evidence_in_a();
+        assert_eq!(ev.len(), 16);
+        let diretas = ev.iter().filter(|(_, e)| *e == Evidence::Direct).count();
+        let provaveis = ev.iter().filter(|(_, e)| *e == Evidence::Probable).count();
+        assert_eq!(diretas, 8, "E em A: list_sources, test_connectivity, get_olt_info, list_onus, get_onu, list_profiles, list_alarms, export_inventory");
+        assert_eq!(provaveis, 8);
+        assert_eq!(ev.iter().filter(|(_, e)| matches!(e, Evidence::None | Evidence::Unknown)).count(), 0);
     }
 
     #[test]
