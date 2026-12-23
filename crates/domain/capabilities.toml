@@ -1,0 +1,145 @@
+# Manifesto de capacidades — módulo A (Nokia 5520 AMS) — SPEC §3.1
+#
+# Fonte da verdade revisável em code review: o que o adaptador A declara **poder servir**, com a
+# evidência medida. Níveis (§3.1): read_only | read_write | experimental.
+#
+# Regra de honestidade: operação sem evidência em A (glifo `—` na coluna A da §1.3) **não entra**
+# aqui — a UI não mostra rota morta (§3.1, regra 1). O teste `capabilities::tests` falha se o
+# conjunto deste arquivo divergir de `ops::serviceable_by(Module::A)`.
+#
+# Nenhuma escrita em NE real foi executada (docs/DECISOES.md, 23/12/2026): toda operação de escrita
+# declarada aqui é `experimental` — a UI a exibe com selo e confirmação dupla (§3.1, regra 2), e a
+# v1 operacional ainda as desliga por fonte ao vivo (`crates/app/src/guarda.rs`).
+#
+# Chaves de operação com `/` vão entre aspas porque o TOML não aceita `/` em chave nua.
+
+[module]
+id = "A"
+vendor = "Nokia"
+family = "5520 AMS"
+level = "read_only"
+evidence = "medicao 2026-12-23 no 7360 FX-8: TL1 1023 por AID + CLI 23 (XML por PON) + NBI getManagedElement"
+
+# --- leituras (read_only) ---
+
+[operations.list_sources]
+level = "read_only"
+evidence = "cadastro local de fonte (nao vai ao NE)"
+
+[operations.test_connectivity]
+level = "read_only"
+evidence = "porta 23 (CLI) e 1023 (TL1) medidas em 23/12/2026; mede o servidor/NE alcancado, nao afirma alcance a OLT (SPEC §3.3 P3)"
+
+[operations.list_olts]
+level = "read_only"
+evidence = "NE cadastrado pelo operador (nao existe listagem no NE)"
+
+[operations.get_olt_info]
+level = "read_only"
+evidence = "CLI 23: show equipment slot (medido 23/12) / NBI getManagedElement"
+
+[operations.list_pon_ports]
+level = "read_only"
+evidence = "CLI 23: show equipment slot (fglt-b, 16 PON por placa) — inferido de LLD 7360 FX v15 + fixture PON-1-1-5-16"
+
+[operations.list_onus]
+level = "read_only"
+evidence = "CLI 23: show equipment ont status pon <r>/<sr>/<slot>/<pon> xml (medido 23/12)"
+
+[operations.find_onu_by_sn]
+level = "read_only"
+evidence = "exige varrer PONs (R1) — o SN aparece no XML por PON; sem comando de busca no NE"
+
+[operations.get_onu]
+level = "read_only"
+evidence = "TL1 1023: RTRV-ONT::ONT-<r>-<sr>-<slot>-<pon>-<pos>::; (medido 22/12)"
+
+[operations.get_onu_optical]
+level = "read_only"
+evidence = "CLI 23: show equipment ont optics <r>/<sr>/<slot>/<pon>/<ont> xml (medido 23/12)"
+
+[operations.get_onu_auth_mode]
+level = "read_only"
+evidence = "AUTHTYPE e da PON (RTRV-PON), nao da ONT — fixture rtrv_pon.txt"
+
+[operations.list_onu_register_history]
+level = "read_only"
+evidence = "indicio insuficiente (glifo ? na §1.3) — sem comando nomeado"
+
+[operations.list_profiles]
+level = "read_only"
+evidence = "CLI 23: info configure qos profiles bandwidth flat | shaper flat (medido 23/12)"
+
+[operations.get_profile]
+level = "read_only"
+evidence = "mesmo canal de list_profiles (bandwidth/shaper flat trazem os parametros)"
+
+[operations.list_services]
+level = "read_only"
+evidence = "provavel, sem comando nomeado (servico da ONU — Fase 2)"
+
+[operations.list_alarms]
+level = "read_only"
+evidence = "TL1 1023: RTRV-ALM-ALL::ALL:::MN,,NSA; (excecao medida da R1)"
+
+[operations.get_performance]
+level = "read_only"
+evidence = "provavel (contadores PM), sem comando nomeado"
+
+[operations."list_tasks/get_task"]
+level = "read_only"
+evidence = "NBI do AMS (tarefas) — provavel, sem comando nomeado no NE"
+
+[operations.export_inventory]
+level = "read_only"
+evidence = "NBI InventoryRetrievalMgrExtns (medido 23/12) / CLI por PON no adaptador"
+
+[operations.download_backup]
+level = "read_only"
+evidence = "NBI backrest (medido no cliente AMS pelo REA)"
+
+[operations.discover_ne]
+level = "read_only"
+evidence = "NBI getAllManagedElements/getManagedElement (medido 23/12)"
+
+[operations.set_source_credentials]
+level = "read_only"
+evidence = "cofre do SO (keyring) — nao vai ao NE"
+
+# --- escritas (experimental: nenhuma executada em NE real) ---
+
+[operations."ack_alarm/clear_alarm"]
+level = "experimental"
+evidence = "provavel (AlarmView.clearAlarm no cliente AMS); nao executado"
+
+[operations.authorize_onu]
+level = "experimental"
+evidence = "playbook TL1 (ENT-ONT) documentado, nao executado"
+
+[operations.deauthorize_onu]
+level = "experimental"
+evidence = "playbook TL1 (DLT-ONT) documentado, nao executado"
+
+[operations.reset_onu]
+level = "experimental"
+evidence = "playbook TL1 (INIT-SYS) documentado, nao executado"
+
+[operations.set_onu_description]
+level = "experimental"
+evidence = "playbook TL1 (ED-ONT DESC1/DESC2) documentado, nao executado"
+
+[operations.add_service]
+level = "experimental"
+evidence = "provavel (ENT-ONTCARD/ENT-VLANEGPORT), nao executado"
+
+[operations.upgrade_ont_firmware]
+level = "experimental"
+evidence = "evidencia de modulo no cliente AMS; nao executado"
+
+[operations.batch_upgrade]
+level = "experimental"
+evidence = "provavel (TL1GW batch), nao executado"
+
+[operations."backup_ne/restore_ne"]
+level = "experimental"
+evidence = "evidencia de modulo no cliente AMS (backrest); nao executado"

@@ -5,8 +5,9 @@
 
 use gpon_app::ao_vivo::FonteAoVivoEntrada;
 use gpon_app::ne::{
-    self, Aplicacao, AlarmeDto, AuditoriaDto, BuscaDto, CofreDto, ConfirmacaoDto, FonteDto,
-    MassivaDto, OltDetalheDto, OltDto, OnuDto, PaginaOnusDto, PedidoEntrada, PonDto, PreviaDto,
+    self, Aplicacao, AlarmeDto, AuditoriaDto, BuscaDto, CofreDto, ConectividadeDto, ConfirmacaoDto,
+    FonteDto, InventarioDto, MassivaDto, ModoAuthDto, OltDetalheDto, OltDto, OnuDto, PaginaOnusDto,
+    PedidoEntrada, PerfilDto, PonDto, PreviaDto,
 };
 use gpon_transport::OrdemOnu;
 
@@ -101,6 +102,44 @@ pub fn listar_alarmes(
     filtro: Option<String>,
 ) -> Result<Vec<AlarmeDto>, String> {
     ne::alarmes_de(&*app, &fonte, filtro)
+}
+
+/// `test_connectivity` — conexão com o servidor AMS (SPEC §3.3 P3: não afirma alcance à OLT).
+#[tauri::command]
+pub fn testar_conexao(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+) -> Result<ConectividadeDto, String> {
+    ne::conectividade_de(&*app, &fonte)
+}
+
+/// `list_profiles` — perfis do NE por tipo (`bandwidth`, `line`, …).
+#[tauri::command]
+pub fn listar_perfis(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    kind: Option<String>,
+) -> Result<Vec<PerfilDto>, String> {
+    ne::perfis_de(&*app, &fonte, kind.as_deref().unwrap_or("bandwidth"))
+}
+
+/// `get_onu_auth_mode` — modo de autenticação da ONU.
+#[tauri::command]
+pub fn modo_auth_onu(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    onu: String,
+) -> Result<ModoAuthDto, String> {
+    ne::modo_auth_de(&*app, &fonte, &onu)
+}
+
+/// `export_inventory` — inventário da fonte (recusado no NE ao vivo pelo núcleo, R1).
+#[tauri::command]
+pub fn exportar_inventario(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+) -> Result<InventarioDto, String> {
+    ne::exportar_inventario_de(&*app, &fonte)
 }
 
 #[tauri::command]

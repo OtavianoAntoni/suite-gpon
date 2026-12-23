@@ -84,6 +84,49 @@ fn escopo_fase1() -> EscopoFase1Dto {
     }
 }
 
+/// Uma operação no manifesto de capacidades do módulo (§3.1) — nível + evidência declarados.
+#[derive(Serialize)]
+pub struct ManifestoOpDto {
+    id: String,
+    nivel: String,
+    evidencia: String,
+}
+
+/// Manifesto de capacidades do módulo piloto (`crates/domain/capabilities.toml`, SPEC §3.1).
+///
+/// A UI **não** guarda cópia do manifesto: lê daqui. Sem isso o nível `experimental` e o texto da
+/// evidência viveriam em dois lugares e divergiriam calados.
+#[derive(Serialize)]
+pub struct ManifestoDto {
+    modulo: String,
+    vendor: String,
+    family: String,
+    level: String,
+    evidence: String,
+    operacoes: Vec<ManifestoOpDto>,
+}
+
+#[tauri::command]
+fn manifesto_capacidades() -> ManifestoDto {
+    let m = gpon_domain::Manifesto::embutido();
+    ManifestoDto {
+        modulo: m.modulo.id.clone(),
+        vendor: m.modulo.vendor.clone(),
+        family: m.modulo.family.clone(),
+        level: m.modulo.level.as_str().to_string(),
+        evidence: m.modulo.evidence.clone(),
+        operacoes: m
+            .operacoes_ordenadas()
+            .iter()
+            .map(|(id, d)| ManifestoOpDto {
+                id: id.to_string(),
+                nivel: d.level.as_str().to_string(),
+                evidencia: d.evidence.clone(),
+            })
+            .collect(),
+    }
+}
+
 /// Entidades canônicas (§1.1) — usado pelo onboarding/painel F1.
 #[tauri::command]
 fn entidades_canonicas() -> Vec<(String, String)> {
@@ -104,6 +147,7 @@ pub fn run() {
             modulos,
             operacoes_canonicas,
             escopo_fase1,
+            manifesto_capacidades,
             entidades_canonicas,
             comandos::fontes,
             comandos::listar_olts,
@@ -114,6 +158,10 @@ pub fn run() {
             comandos::buscar_onu,
             comandos::massiva,
             comandos::listar_alarmes,
+            comandos::testar_conexao,
+            comandos::listar_perfis,
+            comandos::modo_auth_onu,
+            comandos::exportar_inventario,
             comandos::previa_escrita,
             comandos::confirmar_escrita,
             comandos::auditoria_recente,

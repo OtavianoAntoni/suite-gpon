@@ -116,11 +116,20 @@ GPON_SPEC=/caminho/para/SPEC.md cargo test -p gpon-domain
 | # | Passo | Estado |
 |---|---|---|
 | 1 | Esqueleto Tauri 2.x + SvelteKit/Svelte 5 + Bits UI, tema e tokens | **pronto** — UI builda, tema claro/escuro persistido, casca Rust compila |
-| 2 | Core de domínio + trait `Transport` + manifesto de capacidades | **domínio e `Transport` prontos e testados**; falta o `capabilities.toml` |
+| 2 | Core de domínio + trait `Transport` + manifesto de capacidades | **pronto** — domínio e `Transport` testados; manifesto em `crates/domain/capabilities.toml` (§3.1) com loader std-only e 7 testes (cobertura = 30 operações utilizáveis em A; evidência obrigatória; toda escrita declarada `experimental`; parser recusa chave/nível inválido) |
 | 3 | `mock-ne-nokia` com 3 perfis (`nokia-7360` piloto A, `ma5800`, `ma5600t`) | **pronto** — fixtures por perfil (nokia-7360 montada de coleta real de 23/12/2026), catálogo por perfil, 48 testes (16 operações × 3 perfis) + busca por critério, ordem por hora de queda, volume de 1024 ONUs e fixture inválida |
-| 4 | As 12 leituras da §7.1 ligadas na UI | **parcial** — 9 ligadas (fontes, OLTs, detalhe da OLT, PONs, ONUs, busca, alarmes, detalhe de ONU, perfis no adaptador); a análise de massiva funciona no mock e está desligada no NE ao vivo (v1 é leitura); falta export de inventário |
-| 5 | Escritas seguras (reset, descrição) | **pronto no núcleo e na tela** — cofre real, prévia obrigatória, token de uso único (120 s), auditoria JSONL |
-| 6 | Badge "via {módulo}" (§3.4) + painel F1 (§5.1) | **parcial** — badge nas telas; F1 com o resumo do escopo |
+| 4 | As 12 leituras da §7.1 ligadas na UI | **pronto** — fontes, conectividade (com a ressalva P3: mede o AMS, não a OLT), OLTs, detalhe da OLT, PONs, ONUs, busca, detalhe da ONU, perfis (`bandwidth`/`line`), alarmes, modo de autenticação e export de inventário; a análise de massiva funciona no mock e está desligada no NE ao vivo (v1 é leitura); o export é recusado no NE ao vivo pelo núcleo (R1) |
+| 5 | Matriz de capacidades (§3.3) | **pronto** — `Ctrl+Shift+C`; coluna por módulo conectado, coluna de evidência vinda do manifesto do núcleo (`manifesto_capacidades`), selo experimental nas escritas, operação `—` não aparece como disponível |
+| 6 | Badge "via {módulo}" (§3.4) + painel F1 (§5.1) | **pronto** — badge derivada do DTO da fonte (módulo · rótulo · glifo de evidência da operação), sem literal; painel F1 com a tecla F1 e "Ajuda > O que mudou", 5 blocos, `Esc` fecha e devolve o foco. Itens do F1 ainda ausentes: seletor de módulo, export CSV/A4, impressão e o checkbox P1 (§4.1 não tem linha observada) |
+
+Escritas seguras (cofre real, prévia obrigatória, token de uso único de 120 s, auditoria JSONL)
+seguem prontas — não são passo da §7, entram junto do passo 5 do escopo original.
+
+O `tests/spec_sync.rs` compara o código com a **SPEC** (colunas B/C/D da §1.3 e a §7.2) e com a
+**errata viva** `docs/DECISOES.md` (coluna A e módulo piloto). A SPEC v0.6.2 não está no repo
+público (tem dado interno na §2): ela é lida de fora, por `GPON_SPEC` (default
+`~/dev/suite-gpon-evidence/SPEC-suite-gpon-rust-tauri.md`); sem ela as checagens que dependem dela
+avisam e pulam, e `GPON_SPEC_OBRIGATORIA=1` transforma a ausência em falha.
 
 ### O mock, por linha de comando
 

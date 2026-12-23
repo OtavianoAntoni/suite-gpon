@@ -1,31 +1,40 @@
-//! **Teste de sincronia código ↔ SPEC.** Este é o teste que impede a divergência mais cara:
-//! o código "melhorar" a evidência de uma operação (ou alguém trocar um número) e a SPEC —
-//! que é o documento contratual — ficar dizendo outra coisa.
+//! **Teste de sincronia código ↔ SPEC (com a errata viva).** Impede a divergência mais cara: o
+//! código "melhorar" a evidência de uma operação e o documento contratual ficar dizendo outra
+//! coisa — ou o contrário.
 //!
-//! Ele **reabre a SPEC em Markdown, parseia as tabelas §1.3 e §7.2 e compara** linha a linha
-//! com `gpon_domain::ops::OPS` e `gpon_domain::phase1`.
+//! Duas fontes, duas réguas:
+//! - **SPEC v0.6.2** (fora do repo; caminho em `GPON_SPEC`, default em `~/dev/suite-gpon-evidence/`)
+//!   → é a régua das colunas **B, C e D** da §1.3 e da **§7.2** (medidas em C).
+//! - **`docs/DECISOES.md`** (errata viva, dentro do repo) → é a régua da **coluna A** e do **módulo
+//!   piloto**, que a errata supersedeu (2026-10-30: piloto vira A; 2026-12-23: coluna A remedida).
 //!
-//! Caminho da SPEC: variável `GPON_SPEC`; default = artifact do profile netdev. Se o arquivo
-//! não existir (máquina de CI, Windows sem o artifact), o teste **avisa e passa** — ele é uma
-//! trava de auditoria local, não um requisito de build.
+//! Sem a SPEC em disco (máquina de CI), as checagens que dependem dela **avisam alto e pulam** —
+//! mas a errata continua sendo conferida contra o código (`errata_*`), porque ela está no repo.
+//! Para exigir a SPEC (ex.: na máquina do dono ou numa auditoria): `GPON_SPEC_OBRIGATORIA=1`.
+//!
+//! A SPEC v0.6.2 não vai para o repo público (tem dado interno de cliente na §2) — por isso ela é
+//! lida de fora, nunca embutida.
 
 use gpon_domain::ops::{Evidence, Module, OPS};
 use gpon_domain::phase1::{phase1_ops, PHASE1_MODULE};
 use std::path::PathBuf;
 
-/// Caminho padrão da SPEC neste ambiente (derivado de $HOME, para o repo não carregar
-/// caminho absoluto de máquina nenhuma). Em CI ou fora daqui, use `GPON_SPEC`.
+const ERRATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/DECISOES.md");
+
+/// Caminho padrão da SPEC neste ambiente (derivado de $HOME — o repo não carrega caminho de
+/// máquina). Em CI ou fora daqui, use `GPON_SPEC`.
 fn spec_padrao() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
-    PathBuf::from(home)
-        .join(".hermes/profiles/netdev/artifacts/SPEC-suite-gpon-rust-tauri.md")
+    PathBuf::from(home).join("dev/suite-gpon-evidence/SPEC-suite-gpon-rust-tauri.md")
 }
 
 fn spec_path() -> PathBuf {
     std::env::var("GPON_SPEC").map(PathBuf::from).unwrap_or_else(|_| spec_padrao())
 }
 
-fn load_spec() -> Option<String> {
+/// Lê a SPEC. `None` = arquivo ausente: a checagem é pulada (com aviso), salvo se
+/// `GPON_SPEC_OBRIGATORIA=1` estiver definido — aí é falha, para o teste não passar calado.
+fn load_spec(nome_da_checagem: &str) -> Option<String> {
     let p = spec_path();
     match std::fs::read_to_string(&p) {
         Ok(s) => {
@@ -33,10 +42,20 @@ fn load_spec() -> Option<String> {
             Some(s)
         }
         Err(e) => {
-            println!("AVISO: SPEC não encontrada em {} ({e}) — teste de sincronia PULADO", p.display());
+            let obrigatoria = std::env::var("GPON_SPEC_OBRIGATORIA").map(|v| v == "1").unwrap_or(false);
+            let msg = format!(
+                "checagem '{nome_da_checagem}' PULADA: SPEC não encontrada em {} ({e}) — rode com GPON_SPEC=<caminho>",
+                p.display()
+            );
+            assert!(!obrigatoria, "GPON_SPEC_OBRIGATORIA=1 e a SPEC não foi achada: {msg}");
+            println!("AVISO: {msg}");
             None
         }
     }
+}
+
+fn errata() -> String {
+    std::fs::read_to_string(ERRATA).expect("docs/DECISOES.md é a errata viva: o arquivo tem de estar no repo")
 }
 
 /// Recorta o corpo de uma seção: do header `ini` até o header `fim` (exclusivo).
@@ -73,8 +92,8 @@ fn cells(line: &str) -> Vec<&str> {
 }
 
 #[test]
-fn spec_1_3_bate_com_a_tabela_do_codigo() {
-    let Some(spec) = load_spec() else { return };
+fn spec_1_3_b_c_d_batem_com_a_tabela_do_codigo() {
+    let Some(spec) = load_spec("spec_1_3 (colunas B/C/D)") else { return };
 
     let corpo = section(&spec, "### 1.3", "### 1.4");
     assert!(!corpo.is_empty(), "§1.3 não encontrada na SPEC");
@@ -100,13 +119,11 @@ fn spec_1_3_bate_com_a_tabela_do_codigo() {
         // PRIMEIRO identificador dos dois lados, que é o que identifica a operação.
         let cell_first = assinatura.split(['(', ' ', '/']).next().unwrap_or("").trim();
         let id_first = op.id.split('/').next().unwrap_or("").trim();
-        assert_eq!(
-            cell_first, id_first,
-            "linha {n}: SPEC diz `{assinatura}` e o código diz `{}`",
-            op.id
-        );
+        assert_eq!(cell_first, id_first, "linha {n}: SPEC diz `{assinatura}` e o código diz `{}`", op.id);
 
-        for (m, cell) in [(Module::A, c[3]), (Module::B, c[4]), (Module::C, c[5]), (Module::D, c[6])] {
+        // A coluna **A** da SPEC está superada pela errata (remedida em 23/12/2026): ela é
+        // conferida contra `docs/DECISOES.md` em `errata_distribuicao_de_a_bate_com_o_codigo`.
+        for (m, cell) in [(Module::B, c[4]), (Module::C, c[5]), (Module::D, c[6])] {
             let esperado = cell_evidence(cell)
                 .unwrap_or_else(|| panic!("linha {n} coluna {}: célula sem glifo E/P/?/—: {cell:?}", m.tag()));
             assert_eq!(
@@ -122,8 +139,8 @@ fn spec_1_3_bate_com_a_tabela_do_codigo() {
 }
 
 #[test]
-fn spec_7_2_bate_com_a_fase_1_do_codigo() {
-    let Some(spec) = load_spec() else { return };
+fn spec_7_2_bate_com_a_evidencia_da_fase_1_em_c() {
+    let Some(spec) = load_spec("spec_7_2 (evidência em C)") else { return };
 
     let corpo = section(&spec, "### 7.2", "### 7.3");
     let linhas: Vec<Vec<&str>> = corpo
@@ -144,30 +161,83 @@ fn spec_7_2_bate_com_a_fase_1_do_codigo() {
             .into_iter()
             .find(|o| o.id == id)
             .unwrap_or_else(|| panic!("§7.2 cita `{id}`, que não está no escopo da Fase 1 do código"));
+        // A tabela §7.2 mediu **C**. Depois da errata o piloto é A — a régua da §7.2 continua
+        // sendo a coluna C, e é isso que se compara aqui.
         assert_eq!(
-            op.evidence.of(PHASE1_MODULE),
+            op.evidence.of(Module::C),
             nivel,
             "`{id}`: §7.2 diz {nivel:?} em C e o código diz {:?}",
-            op.evidence.of(PHASE1_MODULE)
+            op.evidence.of(Module::C)
         );
     }
 }
 
 #[test]
-fn spec_ainda_declara_33_operacoes_e_modulo_piloto_c() {
-    let Some(spec) = load_spec() else { return };
+fn spec_ainda_declara_33_operacoes_e_o_piloto_c_que_a_errata_trocou() {
+    let Some(spec) = load_spec("spec: 33 operações e piloto") else { return };
 
-    // §1.3 título, §1.1 contagem de entidades e §0.2 (decisões congeladas).
+    // §1.3 título e §9: o que não foi superseded continua valendo.
     assert!(
         spec.contains("### 1.3 Operações atômicas canônicas (33)"),
         "a §1.3 deixou de declarar 33 operações — o código precisa acompanhar"
     );
-    assert!(
-        spec.contains("**C — Huawei U2000**"),
-        "o módulo piloto da SPEC deixou de ser C — o código precisa acompanhar"
-    );
-    assert!(PHASE1_MODULE == Module::C);
-
-    // §9: nenhuma credencial real, nenhum runtime legado.
     assert!(spec.contains("Sem runtime dos legados"), "§9 mudou de conteúdo");
+
+    // A SPEC ainda diz C; a errata diz A. O código segue a **errata** (é a regra do projeto:
+    // errata > SPEC). Se a SPEC passar a dizer A, esta checagem avisa para revisar a errata.
+    let diz_c = spec.contains("**C — Huawei U2000**");
+    let diz_a = spec.contains("**A — Nokia 5520 AMS**");
+    assert!(diz_c ^ diz_a, "a §0.2 da SPEC tem de declarar UM piloto (C antigo ou A novo)");
+    assert_eq!(
+        PHASE1_MODULE,
+        Module::A,
+        "piloto do código é A pela errata de 2026-10-30 (docs/DECISOES.md)"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Errata viva (`docs/DECISOES.md`) — estas checagens rodam SEM a SPEC: o arquivo está no repo.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn errata_declara_o_piloto_a() {
+    let e = errata();
+    assert!(
+        e.contains("A — Nokia 5520 AMS"),
+        "a errata precisa declarar o piloto A (docs/DECISOES.md)"
+    );
+    assert_eq!(PHASE1_MODULE, Module::A, "PHASE1_MODULE segue a errata, não a SPEC");
+}
+
+#[test]
+fn errata_distribuicao_de_a_bate_com_o_codigo() {
+    // Linha da errata: "Distribuição de A: **10/9/2/12 → 15/14/1/3** (E/P/?/—)." — a segunda
+    // quádrupla é a medição de 23/12/2026 que promoveu a coluna A.
+    let e = errata();
+    let linha = e
+        .lines()
+        .find(|l| l.contains("Distribuição de A:"))
+        .expect("a errata tem de registrar a distribuição de A");
+    let depois = linha.split('→').nth(1).expect("a linha tem a seta → com o valor remedido");
+    let numeros: Vec<usize> = depois
+        .split_whitespace()
+        .find(|t| t.matches('/').count() == 3)
+        .expect("quádruplo E/P/?/—")
+        .trim_matches('*')
+        .split('/')
+        .map(|n| n.trim().parse().expect("número da distribuição"))
+        .collect();
+    assert_eq!(numeros.len(), 4, "distribuição E/P/?/—");
+
+    let conta = |ev: Evidence| OPS.iter().filter(|o| o.evidence.of(Module::A) == ev).count();
+    let do_codigo = [
+        conta(Evidence::Direct),
+        conta(Evidence::Probable),
+        conta(Evidence::Unknown),
+        conta(Evidence::None),
+    ];
+    assert_eq!(
+        numeros, do_codigo,
+        "coluna A: errata diz {numeros:?} (E/P/?/—) e o código tem {do_codigo:?}"
+    );
 }

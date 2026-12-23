@@ -9,9 +9,13 @@ import type {
 	AuditoriaItem,
 	Busca,
 	Cluster,
+	ConectividadeDto,
 	Confirmacao,
 	Fonte,
+	InventarioDto,
 	Massiva,
+	ModoAuthDto,
+	PerfilDto,
 	Olt,
 	OltDetalhe,
 	Onu,
@@ -256,6 +260,39 @@ export const ponteDemo: Ponte = {
 	},
 	async avisosFontes(): Promise<string[]> {
 		return [];
+	},
+	async testarConexao(): Promise<ConectividadeDto> {
+		return {
+			fonte: FONTE.id,
+			modulo: FONTE.modulo,
+			alcancou_servidor: true,
+			alcancou_ne: true,
+			latencia_ms: 3,
+			mensagem: '(demonstração) mock em memória: nenhuma conexão de rede foi aberta',
+			ressalva:
+				'mede a conexão com o servidor AMS; o alcance até a OLT (AMS → NE) é o segundo passo da Fase 2'
+		};
+	},
+	async perfis(_fonte, kind = 'bandwidth'): Promise<PerfilDto[]> {
+		const todos: PerfilDto[] = [
+			{ nome: 'demo-banda-100M', tipo: 'bandwidth', detalhe: '(demonstração) 100 Mbit/s' },
+			{ nome: 'demo-banda-500M', tipo: 'bandwidth', detalhe: '(demonstração) 500 Mbit/s' },
+			{ nome: 'demo-line-residencial', tipo: 'line', detalhe: '(demonstração) line profile de exemplo' }
+		];
+		return todos.filter((p) => p.tipo === kind);
+	},
+	async modoAuth(_fonte, onu): Promise<ModoAuthDto> {
+		return { onu, modo: 'sn', modulo: FONTE.modulo };
+	},
+	async exportarInventario(): Promise<InventarioDto> {
+		return {
+			fonte: FONTE.id,
+			modulo: FONTE.modulo,
+			caminho: '(demo) inventario.csv',
+			linhas: ONUS.length,
+			sha256: '(mock) sem arquivo',
+			aviso: 'resultado do mock em memória: não é arquivo em disco'
+		};
 	},
 	async massiva(_fonte, _olt, _pon, janelaMin): Promise<Massiva> {
 		const c = clusters(janelaMin);

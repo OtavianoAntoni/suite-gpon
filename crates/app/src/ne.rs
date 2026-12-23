@@ -16,8 +16,8 @@ use gpon_cofre::Cofre;
 use gpon_transport::analise::{agrupar_massiva, JANELA_PADRAO_MIN};
 use gpon_transport::testing::bloquear;
 use gpon_transport::{
-    CanonicalCmd, CanonicalResult, CriterioBusca, OltId, OnuId, OrdemOnu, Page, PonRef, SegmentoOnu,
-    SourceId, Transport,
+    CanonicalCmd, CanonicalResult, CriterioBusca, OltId, OnuId, OrdemOnu, Page, PonRef, ProfileKind,
+    SegmentoOnu, SourceId, Transport,
 };
 use mock_ne_nokia::{Fixture, ModeloNe};
 use serde::Serialize;
@@ -781,6 +781,142 @@ pub fn alarmes_de(
     }
 }
 
+// ---------- leituras complementares da Fase 1 (SPEC §7.1) ----------
+
+/// `test_connectivity` — resposta de conectividade da fonte.
+///
+/// SPEC §3.3 (P3): em **A** o rótulo canônico é "conexão com o servidor AMS", e o alcance até o
+/// NE (`alcancou_ne`) é o **segundo passo opcional**, previsto para a Fase 2. Enquanto esse passo
+/// não existir, a tela não afirma que a OLT responde — e este DTO traz `ressalva` para dizer isso.
+#[derive(Serialize)]
+pub struct ConectividadeDto {
+    pub fonte: String,
+    pub modulo: String,
+    pub alcancou_servidor: bool,
+    /// `None` = o segundo passo (AMS → NE) não existe nesta fase (não é "não alcançou").
+    pub alcancou_ne: Option<bool>,
+    pub latencia_ms: Option<u64>,
+    pub mensagem: String,
+    /// Texto fixo da ressalva P3 (§3.3) — a UI mostra junto do resultado.
+    pub ressalva: String,
+}
+
+pub fn conectividade_de(app: &Aplicacao, fonte: &str) -> Result<ConectividadeDto, String> {
+    let ne = app.ne(fonte)?;
+    let t = ne.transporte()?;
+    match bloquear(t.exec(CanonicalCmd::TestConnectivity { source: SourceId::novo(fonte) }))
+        .map_err(|e| e.to_string())?
+    {
+        CanonicalResult::Connectivity(r) => Ok(ConectividadeDto {
+            fonte: fonte.to_string(),
+            modulo: ne.modulo(),
+            alcancou_servidor: r.alcancou_servidor,
+            alcancou_ne: r.alcancou_ne,
+            latencia_ms: r.latencia_ms,
+            mensagem: r.mensagem,
+            ressalva: "mede a conexão com o servidor AMS; o alcance até a OLT (AMS → NE) é o segundo passo da Fase 2".to_string(),
+        }),
+        outro => Err(format!("test_connectivity devolveu {}", outro.tipo())),
+    }
+}
+
+/// `list_profiles` — perfis do NE, por tipo (`bandwidth`, `line`, …).
+#[derive(Serialize, Debug)]
+pub struct PerfilDto {
+    pub nome: String,
+    pub tipo: String,
+    /// Campo livre do contrato (`Profile.versao`): no adaptador A carrega a taxa do perfil.
+    pub detalhe: String,
+}
+
+pub fn perfis_de(app: &Aplicacao, fonte: &str, kind: &str) -> Result<Vec<PerfilDto>, String> {
+    let ne = app.ne(fonte)?;
+    let t = ne.transporte()?;
+    let kind = ProfileKind::TODOS
+        .into_iter()
+        .find(|k| k.as_str() == kind)
+        .ok_or_else(|| format!("tipo de perfil desconhecido: {kind}"))?;
+    match bloquear(t.exec(CanonicalCmd::ListProfiles { source: SourceId::novo(fonte), kind }))
+        .map_err(|e| e.to_string())?
+    {
+        CanonicalResult::Profiles(itens) => Ok(itens
+            .iter()
+            .map(|p| PerfilDto {
+                nome: p.nome.clone(),
+                tipo: p.kind.as_str().to_string(),
+                detalhe: p.versao.clone(),
+            })
+            .collect()),
+        outro => Err(format!("list_profiles devolveu {}", outro.tipo())),
+    }
+}
+
+/// `get_onu_auth_mode` — como a ONU se autentica (`sn` | `loid` | `password` | `none`).
+///
+/// Em A o modo é atributo **da PON** (`AUTHTYPE` em `RTRV-PON`), não da ONT: no NE ao vivo a
+/// operação devolve `NaoSuportado` e a tela diz o motivo em vez de inventar modo.
+#[derive(Serialize)]
+pub struct ModoAuthDto {
+    pub onu: String,
+    pub modo: String,
+    pub modulo: String,
+}
+
+pub fn modo_auth_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<ModoAuthDto, String> {
+    let ne = app.ne(fonte)?;
+    let t = ne.transporte()?;
+    match bloquear(t.exec(CanonicalCmd::GetOnuAuthMode { onu: OnuId::novo(onu) }))
+        .map_err(|e| e.to_string())?
+    {
+        CanonicalResult::AuthMode(m) => Ok(ModoAuthDto {
+            onu: onu.to_string(),
+            modo: m.as_str().to_string(),
+            modulo: ne.modulo(),
+        }),
+        outro => Err(format!("get_onu_auth_mode devolveu {}", outro.tipo())),
+    }
+}
+
+/// `export_inventory` — inventário da fonte em CSV.
+///
+/// No **NE ao vivo** a operação é recusada: exportar exigiria varrer as PONs (R1) e o NE não tem
+/// comando único de export (medido 23/12/2026). A recusa é do núcleo, não da tela.
+#[derive(Serialize, Debug)]
+pub struct InventarioDto {
+    pub fonte: String,
+    pub modulo: String,
+    pub caminho: String,
+    pub linhas: usize,
+    pub sha256: String,
+    /// `Some(..)` = o resultado veio do mock em memória, não de um arquivo real.
+    pub aviso: Option<String>,
+}
+
+pub fn exportar_inventario_de(app: &Aplicacao, fonte: &str) -> Result<InventarioDto, String> {
+    let ne = app.ne(fonte)?;
+    if ao_vivo(&ne) {
+        return Err(
+            "export de inventário não é suportado no NE ao vivo (exigiria varrer as PONs — R1)".to_string(),
+        );
+    }
+    let t = ne.transporte()?;
+    match bloquear(t.exec(CanonicalCmd::ExportInventory { filtro: None }))
+        .map_err(|e| e.to_string())?
+    {
+        CanonicalResult::Export(e) => Ok(InventarioDto {
+            fonte: fonte.to_string(),
+            modulo: ne.modulo(),
+            aviso: e.sha256.starts_with("(mock)").then(|| {
+                "resultado do mock em memória: não é arquivo em disco".to_string()
+            }),
+            caminho: e.caminho,
+            linhas: e.linhas,
+            sha256: e.sha256,
+        }),
+        outro => Err(format!("export_inventory devolveu {}", outro.tipo())),
+    }
+}
+
 // ---------- escrita: prévia → confirmação → auditoria (SPEC §9) ----------
 
 #[derive(serde::Deserialize)]
@@ -1207,5 +1343,73 @@ mod testes {
         assert_eq!(f.modulo, "A");
         assert!(f.ao_vivo);
         assert!(f.conectada);
+    }
+
+    // ---------- as 4 leituras que faltavam da Fase 1 (§7.1) ----------
+
+    #[test]
+    fn test_connectivity_traz_a_ressalva_p3_do_modulo_a() {
+        let app = app();
+        for f in fontes_de(&app) {
+            let c = conectividade_de(&app, &f.id).expect("test_connectivity no mock");
+            assert!(c.alcancou_servidor, "{}", f.id);
+            assert_eq!(c.modulo, f.modulo, "a resposta vem do módulo da própria fonte");
+            // SPEC §3.3 (P3): em A não se afirma que a OLT responde — a ressalva é obrigatória.
+            assert!(
+                c.ressalva.contains("AMS") && c.ressalva.contains("OLT"),
+                "ressalva tem de dizer que mede o AMS e não a OLT: {}",
+                c.ressalva
+            );
+            assert!(c.latencia_ms.is_some(), "o mock devolve latência em ms");
+        }
+    }
+
+    #[test]
+    fn perfis_saem_por_tipo_e_tipo_desconhecido_falha() {
+        let app = app();
+        let fonte = fontes_de(&app)[0].id.clone();
+        let perfis = perfis_de(&app, &fonte, "bandwidth").expect("list_profiles bandwidth");
+        assert!(!perfis.is_empty(), "fixture do piloto A tem perfis de banda");
+        assert!(perfis.iter().all(|p| p.tipo == "bandwidth"));
+        assert!(perfis.iter().all(|p| !p.nome.is_empty()));
+
+        let erro = perfis_de(&app, &fonte, "nao-existe").expect_err("tipo inválido");
+        assert!(erro.contains("desconhecido"), "{erro}");
+    }
+
+    #[test]
+    fn modo_de_autenticacao_da_onu_vem_do_contrato() {
+        let app = app();
+        let f = fontes_de(&app)[0].id.clone();
+        let olt = olts_de(&app, &f).unwrap()[0].id.clone();
+        let pon = pons_de(&app, &f, &olt).unwrap()[0].clone();
+        let pag = onus_da_pon(&app, &f, &olt, Some((pon.rack, pon.subrack, pon.slot, pon.porta)), None, OrdemOnu::Sn)
+            .expect("onus da PON");
+        let onu = pag.itens.first().expect("fixture tem ONU").id.clone();
+
+        let m = modo_auth_de(&app, &f, &onu).expect("get_onu_auth_mode");
+        assert_eq!(m.onu, onu);
+        assert_eq!(m.modulo, "A");
+        assert!(
+            ["sn", "loid", "password", "none"].contains(&m.modo.as_str()),
+            "modo fora do vocabulário do contrato: {}",
+            m.modo
+        );
+    }
+
+    #[test]
+    fn export_inventory_e_recusado_no_ne_ao_vivo_e_marcado_como_mock_no_mock() {
+        let app = app();
+        // Mock: o contrato responde, mas o resultado é do mock em memória — a tela tem de saber.
+        let f = fontes_de(&app)[0].id.clone();
+        let r = exportar_inventario_de(&app, &f).expect("export no mock");
+        assert!(r.linhas > 0);
+        assert!(r.aviso.is_some(), "sha fictício do mock tem de vir com aviso");
+        assert!(r.sha256.starts_with("(mock)"), "{}", r.sha256);
+
+        // NE ao vivo: recusa do núcleo (exigiria varrer as PONs — R1).
+        app.nes.write().unwrap().push(ne_ao_vivo());
+        let erro = exportar_inventario_de(&app, "ne-teste").expect_err("ao vivo recusa");
+        assert!(erro.contains("varrer") && erro.contains("R1"), "{erro}");
     }
 }

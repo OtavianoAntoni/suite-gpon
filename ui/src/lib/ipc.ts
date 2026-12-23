@@ -51,6 +51,18 @@ export const listarModulos = () => chamar<ModuloInfo[]>('modulos');
 export const listarOperacoes = () => chamar<Operacao[]>('operacoes_canonicas');
 export const escopoFase1 = () => chamar<EscopoFase1>('escopo_fase1');
 
+/** Manifesto de capacidades do módulo (§3.1) — nível e evidência vêm do núcleo, não da UI. */
+export interface ManifestoCapacidades {
+	modulo: Modulo;
+	vendor: string;
+	family: string;
+	level: 'read_only' | 'read_write' | 'experimental';
+	evidence: string;
+	operacoes: { id: string; nivel: 'read_only' | 'read_write' | 'experimental'; evidencia: string }[];
+}
+
+export const manifestoCapacidades = () => chamar<ManifestoCapacidades>('manifesto_capacidades');
+
 /** Marca na tela se um módulo pode servir a operação (SPEC §3.1: nunca mostrar botão morto). */
 export function serve(g: GlifoEvidencia): boolean {
 	return g !== '—';
@@ -232,6 +244,44 @@ export type AuditoriaItem = {
 	mensagem: string;
 };
 
+/** `test_connectivity`. */
+export type ConectividadeDto = {
+	fonte: string;
+	modulo: string;
+	alcancou_servidor: boolean;
+	/** `null` = o passo AMS → NE não existe nesta fase (não é "não alcançou"). */
+	alcancou_ne: boolean | null;
+	latencia_ms: number | null;
+	mensagem: string;
+	/** Ressalva P3 (SPEC §3.3): a tela mostra junto do resultado. */
+	ressalva: string;
+};
+
+/** `list_profiles`. */
+export type PerfilDto = {
+	nome: string;
+	tipo: string;
+	detalhe: string;
+};
+
+/** `get_onu_auth_mode` (`modo`: sn | loid | password | none). */
+export type ModoAuthDto = {
+	onu: string;
+	modo: string;
+	modulo: string;
+};
+
+/** `export_inventory`. */
+export type InventarioDto = {
+	fonte: string;
+	modulo: string;
+	caminho: string;
+	linhas: number;
+	sha256: string;
+	/** Preenchido quando o resultado veio do mock, não de um arquivo real. */
+	aviso: string | null;
+};
+
 export type PedidoEscrita = {
 	tipo: 'reset' | 'descricao' | 'autorizar' | 'desautorizar';
 	olt: string;
@@ -270,6 +320,11 @@ export type Ponte = {
 	reconectarFonteAoVivo(id: string): Promise<Fonte>;
 	/** Avisos do start (ex.: fonte salva que não autenticou). */
 	avisosFontes(): Promise<string[]>;
+	testarConexao(fonte: string): Promise<ConectividadeDto>;
+	/** `kind` default no núcleo: `bandwidth`. */
+	perfis(fonte: string, kind?: string): Promise<PerfilDto[]>;
+	modoAuth(fonte: string, onu: string): Promise<ModoAuthDto>;
+	exportarInventario(fonte: string): Promise<InventarioDto>;
 };
 
 async function real<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
@@ -310,7 +365,11 @@ export const ponte: Ponte = {
 	auditoria: (n = 50) => real<AuditoriaItem[]>('auditoria_recente', { n }),
 	adicionarFonteAoVivo: (entrada) => real<Fonte>('adicionar_fonte_ao_vivo', { entrada }),
 	reconectarFonteAoVivo: (id) => real<Fonte>('reconectar_fonte_ao_vivo', { id }),
-	avisosFontes: () => real<string[]>('avisos_fontes', {})
+	avisosFontes: () => real<string[]>('avisos_fontes', {}),
+	testarConexao: (fonte) => real<ConectividadeDto>('testar_conexao', { fonte }),
+	perfis: (fonte, kind) => real<PerfilDto[]>('listar_perfis', { fonte, kind: kind ?? null }),
+	modoAuth: (fonte, onu) => real<ModoAuthDto>('modo_auth_onu', { fonte, onu }),
+	exportarInventario: (fonte) => real<InventarioDto>('exportar_inventario', { fonte })
 };
 
 /** Ponte usada pela tela: a real dentro do app, a de demonstração no navegador. */

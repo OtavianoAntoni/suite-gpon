@@ -10,9 +10,12 @@
 //! canônico; os sinônimos dos vendors (autofind, Activate, REBOOT_ONT, backrest…) vivem no
 //! adaptador e no tooltip, nunca no tipo compartilhado.
 
+pub mod capabilities;
 pub mod entities;
 pub mod ops;
 pub mod phase1;
+
+pub use capabilities::{Manifesto, Nivel};
 
 pub use entities::{Entity, ENTITIES};
 pub use ops::{CanonicalOp, Evidence, Module, ModuleEvidence, OPS};

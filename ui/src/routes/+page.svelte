@@ -10,19 +10,29 @@
 	import { alternarTema, tema } from '#lib/theme.svelte';
 	import {
 		csvDasQuedas,
+		dentroDoTauri,
 		horaCurta,
+		listarModulos,
 		listarOperacoes,
+		manifestoCapacidades,
 		ponteDaTela,
+		serve,
 		type Alarme,
 		type AuditoriaItem,
 		type Busca,
+		type ConectividadeDto,
 		type Confirmacao,
 		type Fonte,
+		type InventarioDto,
 		type Massiva,
+		type ModoAuthDto,
+		type Modulo,
+		type ModuloInfo,
 		type Onu,
 		type Operacao,
 		type Olt,
 		type OltDetalhe,
+		type PerfilDto,
 		type Previa,
 		type Pon,
 		type Ponte
@@ -77,7 +87,10 @@
 	let formAut = $state({ sn: '', modo: 'sn', perfil: '' });
 	let mostrandoAutorizar = $state(false);
 
-	let area = $state<'inventario' | 'alarmes' | 'matriz' | 'auditoria' | 'f1'>('inventario');
+	type Area = 'inventario' | 'alarmes' | 'perfis' | 'matriz' | 'auditoria';
+	let area = $state<Area>('inventario');
+	/** Para onde o Ctrl+Shift+C volta ao fechar a matriz. */
+	let areaAnterior: Area = 'inventario';
 	let carregando = $state(true);
 
 	let janela = $state(5);
@@ -103,6 +116,72 @@
 	let erroBusca = $state<string | null>(null);
 
 	let alarmes = $state<Alarme[]>([]);
+	/** Módulo da fonte que devolveu os alarmes em tela (a fonte selecionada pode mudar depois). */
+	let alarmesModulo = $state<string | undefined>(undefined);
+
+	// ---------- leituras por fonte / ONU ----------
+	let conexoes = $state<Record<string, { testando: boolean; dto?: ConectividadeDto; erro?: string }>>({});
+	let exportacoes = $state<Record<string, { exportando: boolean; dto?: InventarioDto; erro?: string }>>({});
+	let tipoPerfil = $state<'bandwidth' | 'line'>('bandwidth');
+	let perfis = $state<{ chave: string; lendo: boolean; itens?: PerfilDto[]; erro?: string } | null>(null);
+	let modoAutenticacao = $state<{ chave: string; lendo: boolean; dto?: ModoAuthDto; erro?: string } | null>(null);
+	let chavePerfis = $derived(`${fonteSel?.id}|${tipoPerfil}`);
+	let chaveAuth = $derived(`${fonteSel?.id}|${onuSel?.id}`);
+
+	const motivoDe = (e: unknown) => String(e).replace(/^Error:\s*/, '');
+
+	async function testarConexao(fonte: string) {
+		if (!ponte) return;
+		conexoes[fonte] = { testando: true };
+		try {
+			const dto = await ponte.testarConexao(fonte);
+			conexoes[fonte] = { testando: false, dto };
+			registrar(`teste de conexão de ${fonte}: ${dto.mensagem}`, dto.alcancou_servidor ? 'ok' : 'erro');
+		} catch (e) {
+			conexoes[fonte] = { testando: false, erro: motivoDe(e) };
+			registrar(`teste de conexão de ${fonte}: ${motivoDe(e)}`, 'erro');
+		}
+	}
+
+	async function exportarInventario(fonte: string) {
+		if (!ponte) return;
+		exportacoes[fonte] = { exportando: true };
+		try {
+			const dto = await ponte.exportarInventario(fonte);
+			exportacoes[fonte] = { exportando: false, dto };
+			registrar(`inventário de ${fonte}: ${dto.linhas} linha(s) → ${dto.caminho}`);
+		} catch (e) {
+			exportacoes[fonte] = { exportando: false, erro: motivoDe(e) };
+			registrar(`exportar inventário de ${fonte}: ${motivoDe(e)}`, 'erro');
+		}
+	}
+
+	/** Só roda por clique: é um comando no NE, não se dispara sozinho. */
+	async function listarPerfis() {
+		if (!ponte || !fonteSel) return;
+		const chave = chavePerfis;
+		perfis = { chave, lendo: true };
+		try {
+			const itens = await ponte.perfis(fonteSel.id, tipoPerfil);
+			perfis = { chave, lendo: false, itens };
+			registrar(`perfis ${tipoPerfil}: ${itens.length}`);
+		} catch (e) {
+			perfis = { chave, lendo: false, erro: motivoDe(e) };
+			registrar(`perfis ${tipoPerfil}: ${motivoDe(e)}`, 'erro');
+		}
+	}
+
+	async function consultarModoAuth() {
+		if (!ponte || !fonteSel || !onuSel) return;
+		const chave = chaveAuth;
+		modoAutenticacao = { chave, lendo: true };
+		try {
+			modoAutenticacao = { chave, lendo: false, dto: await ponte.modoAuth(fonteSel.id, onuSel.id) };
+		} catch (e) {
+			modoAutenticacao = { chave, lendo: false, erro: motivoDe(e) };
+			registrar(`modo de autenticação: ${motivoDe(e)}`, 'erro');
+		}
+	}
 
 	// Escrita: prévia → confirmação (o token é a prova de que o operador viu o que vai acontecer)
 	let previa = $state<Previa | null>(null);
@@ -112,6 +191,118 @@
 	let erroEscrita = $state<string | null>(null);
 	let auditoria = $state<AuditoriaItem[]>([]);
 	let operacoes = $state<Operacao[]>([]);
+	let modulos = $state<ModuloInfo[]>([]);
+	/** Manifesto do módulo (§3.1) indexado por id de operação — lido de `manifesto_capacidades`,
+	 *  nunca copiado em TypeScript: nível e evidência vivem num lugar só (o TOML do crate). */
+	let manifesto = $state<Record<string, { nivel: string; evidencia: string }>>({});
+
+	// ---------- origem do dado (SPEC §3.4) e matriz (§3.1/§3.3) ----------
+	let modulosConectados = $derived(
+		[...new Set(fontes.filter((f) => f.conectada).map((f) => f.modulo as Modulo))].sort()
+	);
+	let opsDisponiveis = $derived(operacoes.filter((op) => modulosConectados.some((m) => serve(op.evidencias[m]))));
+	let opsAusentes = $derived(operacoes.filter((op) => !modulosConectados.some((m) => serve(op.evidencias[m]))));
+
+	function nomeModulo(tag: string): string {
+		const rotulo = modulos.find((m) => m.tag === tag)?.rotulo;
+		return rotulo ? `${tag} · ${rotulo}` : tag;
+	}
+
+	/** `null` = o módulo não serve a operação: não há badge, há mensagem acionável. */
+	function textoBadge(modulo: string, operacao?: string): string | null {
+		const glifo = operacoes.find((o) => o.id === operacao)?.evidencias[modulo as Modulo];
+		if (glifo === '—') return null;
+		return `via ${nomeModulo(modulo)}${glifo ? ` · ${glifo}` : ''}`;
+	}
+
+	function outrosModulos(op: Operacao, atual: string): Modulo[] {
+		return (Object.keys(op.evidencias) as Modulo[]).filter((m) => m !== atual && serve(op.evidencias[m]));
+	}
+
+	function caminhoAlternativo(operacao: string, atual: string): string {
+		const op = operacoes.find((o) => o.id === operacao);
+		const outros = op ? outrosModulos(op, atual) : [];
+		if (!outros.length) return `${operacao}: nenhum módulo tem evidência desta operação`;
+		return `esse caminho existe em ${outros.map(nomeModulo).join(', ')}; abrir com Ctrl+K → ${operacao} (a paleta Ctrl+K ainda não existe nesta versão)`;
+	}
+
+	const ehExperimental = (op: Operacao) =>
+		op.destrutiva ||
+		(modulosConectados.includes('A') && serve(op.evidencias.A) && manifesto[op.id]?.nivel === 'experimental');
+
+	function alternarMatriz() {
+		if (area === 'matriz') {
+			area = areaAnterior;
+		} else {
+			areaAnterior = area;
+			area = 'matriz';
+		}
+	}
+
+	// ---------- painel F1 (SPEC §5.1) ----------
+	let dialogoF1 = $state<HTMLDialogElement>();
+	let focoAntesDoF1: HTMLElement | null = null;
+
+	const SEM_CONFIRMACAO = 'o caminho no legado ainda não foi confirmado (a confirmar)';
+
+	/** Lista da SPEC 0.5 (linha do bloco 2). O estado atual vem de `evidencias`, não daqui. */
+	const DESCARTADAS: { modulo: Modulo; ops: string[] }[] = [
+		{
+			modulo: 'A',
+			ops: [
+				'find_onu_by_sn',
+				'authorize_onu',
+				'reset_onu',
+				'remove_service',
+				'cancel_task',
+				'profile_crud',
+				'list_olts',
+				'list_onus',
+				'get_onu'
+			]
+		},
+		{ modulo: 'D', ops: ['remove_service'] }
+	];
+
+	function estadoDaDescartada(nome: string, modulo: Modulo): string {
+		const id = nome === 'profile_crud' ? 'create_profile/delete_profile/apply_profile' : nome;
+		const glifo = operacoes.find((o) => o.id === id)?.evidencias[modulo];
+		if (!glifo) return 'listada na SPEC 0.5 (estado atual só é lido dentro do app)';
+		if (glifo === '—') return 'deixou de existir: nenhuma evidência no cliente (—)';
+		if (modulo === 'A')
+			return `revogado: a medição de 23/12/2026 (docs/DECISOES.md) reatribuiu a A, evidência ${glifo}`;
+		return `o manifesto atual atribui a ${modulo}, evidência ${glifo}`;
+	}
+
+	let semCaminho = $derived(
+		modulosConectados.flatMap((atual) =>
+			operacoes
+				.filter((op) => !serve(op.evidencias[atual]) && outrosModulos(op, atual).length)
+				.map((op) => ({ op, atual }))
+		)
+	);
+	const viraramExperimentais = $derived(Object.entries(manifesto).filter(([, c]) => c.nivel === 'experimental'));
+
+	function abrirF1() {
+		if (!dialogoF1 || dialogoF1.open) return;
+		focoAntesDoF1 = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		dialogoF1.showModal();
+	}
+
+	/** Abre sozinho só na primeira vez, e só dentro do app. */
+	async function abrirF1NaPrimeiraVez() {
+		if (!dentroDoTauri) return;
+		try {
+			const { load } = await import('@tauri-apps/plugin-store');
+			const store = await load('ajuda.json', { autoSave: false, defaults: {} });
+			if (await store.get<boolean>('f1_visto')) return;
+			abrirF1();
+			await store.set('f1_visto', true);
+			await store.save();
+		} catch (e) {
+			registrar(`ajuda: não foi possível lembrar a primeira abertura (${motivoDe(e)})`, 'erro');
+		}
+	}
 
 	type Tarefa = { hora: string; texto: string; tipo: 'ok' | 'erro' };
 	let tarefas = $state<Tarefa[]>([]);
@@ -130,6 +321,14 @@
 		const { ponte: p, demo: ehDemo } = await ponteDaTela();
 		ponte = p;
 		demo = ehDemo;
+		void abrirF1NaPrimeiraVez();
+		modulos = (await listarModulos()) ?? [];
+		operacoes = (await listarOperacoes()) ?? [];
+		const manif = await manifestoCapacidades();
+		manifesto =
+			manif && manif.operacoes
+				? Object.fromEntries(manif.operacoes.map((o) => [o.id, { nivel: o.nivel, evidencia: o.evidencia }]))
+				: {};
 		try {
 			avisos = (await p.avisosFontes()) ?? [];
 		} catch {
@@ -147,7 +346,6 @@
 					if (lista.length) await abrirPon(lista[0]);
 				}
 			}
-			operacoes = (await listarOperacoes()) ?? [];
 		} catch (e) {
 			erro = String(e);
 		} finally {
@@ -299,7 +497,9 @@
 		area = 'alarmes';
 		if (!ponte || !fonteSel || alarmes.length) return;
 		try {
+			const modulo = fonteSel.modulo;
 			alarmes = await ponte.alarmes(fonteSel.id);
+			alarmesModulo = modulo;
 			registrar(`alarmes ativos: ${alarmes.length}`);
 		} catch (e) {
 			registrar(`falha ao listar alarmes: ${e}`, 'erro');
@@ -501,7 +701,20 @@
 	}
 
 	function atalhos(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
+		if (e.key === 'F1') {
+			e.preventDefault();
+			abrirF1();
+			return;
+		}
+		if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'c') {
+			e.preventDefault();
+			if (e.repeat) return;
+			dialogoF1?.close();
+			alternarMatriz();
+			return;
+		}
+		// Com o F1 aberto, o Esc é dele (o <dialog> fecha sozinho) e não limpa a busca.
+		if (e.key === 'Escape' && !dialogoF1?.open) {
 			busca = null;
 			erroBusca = null;
 			termo = '';
@@ -510,6 +723,17 @@
 </script>
 
 <svelte:window onkeydown={atalhos} />
+
+{#snippet origem(modulo: string | undefined, operacao?: string)}
+	{#if modulo}
+		{@const texto = textoBadge(modulo, operacao)}
+		{#if texto}
+			<span class="badge">{texto}</span>
+		{:else if operacao}
+			<span class="meta">{caminhoAlternativo(operacao, modulo)}</span>
+		{/if}
+	{/if}
+{/snippet}
 
 <div class="app">
 	{#if demo}
@@ -572,7 +796,8 @@
 			<nav class="areas" aria-label="Áreas">
 				<button class:ativo={area === 'inventario'} onclick={() => (area = 'inventario')}>Inventário</button>
 				<button class:ativo={area === 'alarmes'} onclick={carregarAlarmes}>Alarmes</button>
-				<button class:ativo={area === 'matriz'} onclick={() => (area = 'matriz')}>Matriz</button>
+				<button class:ativo={area === 'perfis'} onclick={() => (area = 'perfis')}>Perfis</button>
+				<button class:ativo={area === 'matriz'} onclick={() => (area = 'matriz')} title="Ctrl+Shift+C">Matriz</button>
 				<button
 					class:ativo={area === 'auditoria'}
 					onclick={() => {
@@ -580,7 +805,7 @@
 						carregarAuditoria();
 					}}>Auditoria</button
 				>
-				<button class:ativo={area === 'f1'} onclick={() => (area = 'f1')}>F1</button>
+				<button class="ajuda" onclick={abrirF1} title="F1">Ajuda &gt; O que mudou</button>
 			</nav>
 
 			<div class="arvore-caixa">
@@ -609,6 +834,46 @@
 									onclick={() => reconectarFonte(f.id)}
 									title={f.motivo ?? 'sessão não aberta'}>reconectar</button
 								>
+							{/if}
+							<div class="acoes-fonte">
+								<button class="link" onclick={() => testarConexao(f.id)} disabled={conexoes[f.id]?.testando}>
+									{conexoes[f.id]?.testando ? 'testando…' : 'testar conexão'}
+								</button>
+								<button class="link" onclick={() => exportarInventario(f.id)} disabled={exportacoes[f.id]?.exportando}>
+									{exportacoes[f.id]?.exportando ? 'exportando…' : 'exportar inventário'}
+								</button>
+							</div>
+							{#if conexoes[f.id] && !conexoes[f.id].testando}
+								{@const c = conexoes[f.id]}
+								<div class="retorno" role="status">
+									<strong>{f.modulo === 'A' ? 'conexão com o servidor AMS' : 'conexão com o servidor'}</strong>
+									{#if c.dto}
+										<div>servidor alcançado: {c.dto.alcancou_servidor ? 'sim' : 'não'}</div>
+										<div>
+											latência: {c.dto.latencia_ms === null ? 'não informada' : `${c.dto.latencia_ms} ms`}
+										</div>
+										<div>{c.dto.mensagem}</div>
+										<div class="meta">{c.dto.ressalva}</div>
+										{@render origem(c.dto.modulo, 'test_connectivity')}
+									{:else}
+										<div class="falha">{c.erro}</div>
+									{/if}
+								</div>
+							{/if}
+							{#if exportacoes[f.id] && !exportacoes[f.id].exportando}
+								{@const x = exportacoes[f.id]}
+								<div class="retorno" role="status">
+									<strong>inventário</strong>
+									{#if x.dto}
+										<div class="mono">{x.dto.caminho}</div>
+										<div>{x.dto.linhas} linha(s)</div>
+										<div class="mono">sha256: {x.dto.sha256}</div>
+										{#if x.dto.aviso}<div class="aviso-linha">{x.dto.aviso}</div>{/if}
+										{@render origem(x.dto.modulo, 'export_inventory')}
+									{:else}
+										<div class="falha">{x.erro}</div>
+									{/if}
+								</div>
 							{/if}
 							{#if aberto[f.id]}
 								<ul>
@@ -765,7 +1030,7 @@
 				<section class="busca-caixa">
 					<header class="linha">
 						<strong>busca por {criterio}</strong>
-						<span class="badge">via A</span>
+						{@render origem(busca?.modulo, busca?.criterio === 'sn' ? 'find_onu_by_sn' : undefined)}
 						<button class="link" onclick={() => ((busca = null), (erroBusca = null))}>fechar</button>
 					</header>
 					{#if erroBusca}
@@ -797,7 +1062,7 @@
 					<section class="detalhe">
 						<header class="cabecalho">
 							<h1>{oltSel.modelo} · {oltSel.id}</h1>
-							<span class="badge">via A · E</span>
+							{@render origem(fonteSel?.modulo, 'get_olt_info')}
 						</header>
 						{#if oltDetalhe}
 							<dl class="campos">
@@ -1006,7 +1271,7 @@
 					<section class="detalhe">
 						<header class="cabecalho">
 							<h1>{onuSel.nome || onuSel.sn}</h1>
-							<span class="badge">via A · E</span>
+							{@render origem(fonteSel?.modulo, 'get_onu')}
 							<button class="link" onclick={() => (onuSel = null)}>← voltar para a PON</button>
 						</header>
 						<dl class="campos">
@@ -1021,6 +1286,21 @@
 							<div><dt>Last Down Time</dt><dd>{onuSel.ultima_queda ?? 'não informado'}</dd></div>
 							<div><dt>Last Up Time</dt><dd>{onuSel.ultimo_up ?? 'não informado'}</dd></div>
 							<div><dt>Motivo da queda</dt><dd>{onuSel.motivo_queda ?? 'não informado'}</dd></div>
+							<div>
+								<dt>modo de autenticação</dt>
+								<dd>
+									{#if modoAutenticacao?.chave !== chaveAuth}
+										<button class="link sem-margem" onclick={consultarModoAuth}>consultar</button>
+									{:else if modoAutenticacao.lendo}
+										consultando…
+									{:else if modoAutenticacao.dto}
+										{modoAutenticacao.dto.modo}
+										{@render origem(modoAutenticacao.dto.modulo, 'get_onu_auth_mode')}
+									{:else}
+										<span class="falha">{modoAutenticacao.erro}</span>
+									{/if}
+								</dd>
+							</div>
 						</dl>
 						<p class="nota">
 							<b>Service Profile</b>, <b>Line Profile</b>, <b>ONU Service Level Profile</b>,
@@ -1059,7 +1339,10 @@
 					<p class="vazio">selecione uma PON na árvore para ver as quedas agrupadas.</p>
 				{/if}
 			{:else if area === 'alarmes'}
-				<header class="cabecalho"><h1>Alarmes</h1><span class="badge">via A</span></header>
+				<header class="cabecalho">
+					<h1>Alarmes</h1>
+					{@render origem(alarmesModulo, 'list_alarms')}
+				</header>
 				{#if !alarmes.length}
 					<p class="vazio">nenhum alarme ativo na fonte selecionada.</p>
 				{:else}
@@ -1102,38 +1385,91 @@
 					</table>
 				{/if}
 			{:else if area === 'matriz'}
-				<header class="cabecalho"><h1>Matriz de capacidades</h1><span class="meta">{operacoes.length} operações canônicas</span></header>
+				<header class="cabecalho">
+					<h1>Matriz de capacidades</h1>
+					<span class="meta">{opsDisponiveis.length} de {operacoes.length} operações canônicas · Ctrl+Shift+C</span>
+				</header>
 				<p class="nota">
 					E = comando nomeado em disco · P = caminho plausível · ? = insuficiente · — = nenhuma evidência no cliente
 				</p>
-				<table class="tabela compacta">
-					<thead><tr><th>#</th><th>operação</th><th>A</th><th>B</th><th>C</th><th>D</th></tr></thead>
-					<tbody>
-						{#each operacoes as op (op.id)}
+				{#if !operacoes.length}
+					<p class="vazio">a lista de operações vem do núcleo — só está disponível dentro do app.</p>
+				{:else if !modulosConectados.length}
+					<p class="vazio">nenhum módulo conectado — conecte uma fonte para ver a matriz.</p>
+				{:else}
+					<table class="tabela compacta">
+						<thead>
 							<tr>
-								<td class="mono">{op.n}</td>
-								<td><code>{op.id}</code>{#if op.destrutiva}<span class="marca"> ⚠</span>{/if}</td>
-								<td class:celula-ativa={op.evidencias.A !== '—'}>{op.evidencias.A}</td>
-								<td class:celula-ativa={op.evidencias.B !== '—'}>{op.evidencias.B}</td>
-								<td class:celula-ativa={op.evidencias.C !== '—'}>{op.evidencias.C}</td>
-								<td class:celula-ativa={op.evidencias.D !== '—'}>{op.evidencias.D}</td>
+								<th>#</th>
+								<th>operação</th>
+								{#each modulosConectados as m (m)}<th title={nomeModulo(m)}>{m}</th>{/each}
+								<th>evidência (manifesto A)</th>
 							</tr>
-						{/each}
-					</tbody>
-				</table>
-			{:else}
-				<header class="cabecalho"><h1>F1 — o que esta suíte faz</h1></header>
-				<ul class="f1">
-					<li>
-						<strong>Fase 1</strong> usa as fixtures embutidas; a <strong>v1 operacional</strong> fala
-						com a OLT Nokia 7360 ao vivo (CLI telnet 23 + TL1 telnet 1023) em <strong>modo
-						leitura</strong> — escritas e massiva por hora de queda ficam desligadas no NE real.
-					</li>
-					<li>16 operações canônicas (12 leituras + 4 escritas); o módulo piloto é <code>A</code>.</li>
-					<li>Busca por <strong>SN</strong> e <strong>ALIAS</strong> agora; <strong>VLAN</strong> chega na Fase 2.</li>
-					<li>Ordenar a PON pela hora da queda é o que permite ver massiva sem clicar em cada cliente.</li>
-					<li>Operações destrutivas aparecem com <span class="marca">⚠</span> e pedem confirmação dupla.</li>
-				</ul>
+						</thead>
+						<tbody>
+							{#each opsDisponiveis as op (op.id)}
+								<tr>
+									<td class="mono">{op.n}</td>
+									<td>
+										<code>{op.id}</code>{#if op.destrutiva}<span class="marca"> ⚠</span>{/if}
+										{#if ehExperimental(op)}<span class="experimental">experimental</span>{/if}
+									</td>
+									{#each modulosConectados as m (m)}
+										<td class:celula-ativa={serve(op.evidencias[m])}>{op.evidencias[m]}</td>
+									{/each}
+									<td class="meta">
+										{modulosConectados.includes('A') && serve(op.evidencias.A)
+											? (manifesto[op.id]?.evidencia ?? '')
+											: ''}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+					{#if opsAusentes.length}
+						<p class="nota">
+							sem evidência nos módulos conectados (não disponíveis):
+							{opsAusentes.map((op) => op.id).join(', ')}
+						</p>
+					{/if}
+				{/if}
+			{:else if area === 'perfis'}
+				<header class="cabecalho">
+					<h1>Perfis{fonteSel ? ` · ${fonteSel.rotulo}` : ''}</h1>
+					{@render origem(fonteSel?.modulo, 'list_profiles')}
+					<div class="controles">
+						<label>
+							tipo
+							<select bind:value={tipoPerfil}>
+								<option value="bandwidth">bandwidth</option>
+								<option value="line">line</option>
+							</select>
+						</label>
+						<button onclick={listarPerfis} disabled={!fonteSel || (perfis?.chave === chavePerfis && perfis.lendo)}>
+							listar perfis
+						</button>
+					</div>
+				</header>
+				{#if !fonteSel}
+					<p class="vazio">selecione uma fonte na árvore.</p>
+				{:else if perfis?.chave !== chavePerfis}
+					<p class="vazio">clique em "listar perfis" para ler os perfis {tipoPerfil} desta fonte.</p>
+				{:else if perfis.lendo}
+					<p class="vazio">lendo perfis…</p>
+				{:else if perfis.erro}
+					<p class="erro-linha" role="alert">não foi possível ler os perfis: {perfis.erro}</p>
+				{:else if !perfis.itens?.length}
+					<p class="vazio">o NE não devolveu nenhum perfil {tipoPerfil}.</p>
+				{:else}
+					<table class="tabela compacta">
+						<thead><tr><th>nome</th><th>detalhe</th></tr></thead>
+						<tbody>
+							{#each perfis.itens as p, i (i)}
+								<tr><td class="mono">{p.nome}</td><td>{p.detalhe}</td></tr>
+							{/each}
+						</tbody>
+					</table>
+				{/if}
 			{/if}
 		</main>
 	</div>
@@ -1156,6 +1492,56 @@
 		{/if}
 	</footer>
 </div>
+
+<dialog
+	class="f1-painel"
+	bind:this={dialogoF1}
+	aria-labelledby="f1-titulo"
+	onclose={() => focoAntesDoF1?.focus()}
+>
+	<header class="cabecalho">
+		<h1 id="f1-titulo">O que mudou para você</h1>
+		<button class="link" onclick={() => dialogoF1?.close()}>fechar (Esc)</button>
+	</header>
+
+	<h2 class="secao">1. Onde ficou</h2>
+	<p class="f1-linha">{SEM_CONFIRMACAO}</p>
+
+	<h2 class="secao">2. O que deixou de existir</h2>
+	{#each DESCARTADAS as grupo (grupo.modulo)}
+		{#each grupo.ops as nome (nome)}
+			<p class="f1-linha">
+				<strong>{grupo.modulo}</strong> <code>{nome}</code> — {estadoDaDescartada(nome, grupo.modulo)}
+			</p>
+		{/each}
+	{/each}
+
+	<h2 class="secao">3. Para onde ir em vez disso</h2>
+	{#if !operacoes.length || !modulosConectados.length}
+		<p class="f1-linha">precisa do manifesto do núcleo e de uma fonte conectada.</p>
+	{:else if !semCaminho.length}
+		<p class="f1-linha">todas as operações com evidência em algum módulo também servem os módulos conectados.</p>
+	{:else}
+		{#each semCaminho as { op, atual } (`${atual}|${op.id}`)}
+			<p class="f1-linha">
+				sem caminho em {atual}: {caminhoAlternativo(op.id, atual)}
+				{#each outrosModulos(op, atual) as m (m)}{@render origem(m, op.id)}{/each}
+			</p>
+		{/each}
+	{/if}
+
+	<h2 class="secao">4. O que virou experimental</h2>
+	<p class="f1-linha">escritas de A não validadas em NE real (desligadas em fonte ao vivo):</p>
+	{#each viraramExperimentais as [id, c] (id)}
+		<p class="f1-linha"><code>{id}</code> <span class="experimental">experimental</span> — {c.evidencia}</p>
+	{/each}
+
+	<h2 class="secao">5. O que ainda não sabemos</h2>
+	<p class="f1-linha">{SEM_CONFIRMACAO}</p>
+
+	<!-- A §4.1 ainda não tem nenhuma linha observada; o checkbox do P1 nasce junto com a primeira. -->
+	<footer class="f1-rodape">última atualização: nunca · 0 de 0 linhas confirmadas</footer>
+</dialog>
 
 <style>
 	.fonte-nova {
@@ -1294,11 +1680,16 @@
 
 	.areas {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0;
 		border-bottom: 1px solid var(--cor-borda);
 	}
+	.areas button.ajuda {
+		flex-basis: 100%;
+		border-top: 1px solid var(--cor-borda);
+	}
 	.areas button {
-		flex: 1;
+		flex: 1 0 33%;
 		height: 30px;
 		border: 0;
 		border-right: 1px solid var(--cor-borda);
@@ -1506,9 +1897,36 @@
 	}
 	.badge {
 		border: 1px solid var(--cor-borda);
+		background: transparent;
 		padding: 1px 6px;
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--cor-texto-suave);
+	}
+	.experimental {
+		border: 1px solid var(--cor-borda);
+		padding: 0 4px;
+		margin-left: 4px;
+		font-size: 11px;
+		color: #b45309;
+	}
+	.acoes-fonte {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		padding: 0 8px 0 18px;
+	}
+	.acoes-fonte .link,
+	.link.sem-margem {
+		margin-left: 0;
+		padding-left: 0;
+	}
+	.retorno {
+		margin: 4px 8px 6px 18px;
+		padding: 6px 8px;
+		border: 1px solid var(--cor-borda);
+		font-size: 12px;
+		overflow-wrap: anywhere;
+		user-select: text;
 	}
 	.marca {
 		color: #b45309;
@@ -1669,9 +2087,28 @@
 		color: #b91c1c;
 	}
 
-	.f1 {
-		line-height: 1.7;
-		max-width: 70ch;
+	.f1-painel {
+		width: min(90vw, 860px);
+		max-height: 85vh;
+		overflow: auto;
+		padding: 12px 16px;
+		border: 1px solid var(--cor-borda);
+		border-radius: 0;
+		background: var(--cor-fundo);
+		color: var(--cor-texto);
+		font-size: var(--fonte-tamanho);
+		user-select: text;
+	}
+	.f1-linha {
+		margin: 0;
+		min-height: 32px;
+		line-height: 32px;
+		border-bottom: 1px solid var(--cor-borda);
+	}
+	.f1-rodape {
+		margin-top: 12px;
+		font-size: 12px;
+		color: var(--cor-texto-suave);
 	}
 
 	.tarefas {

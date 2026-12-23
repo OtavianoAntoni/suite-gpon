@@ -1,0 +1,53 @@
+# Demandas abertas do dono
+
+Registro do que o dono pediu e **ainda não foi entregue** — para não virar conversa perdida.
+Não é decisão tomada nem escopo fechado: é fila. Quando virar entrega, sai daqui e entra no
+`DECISOES.md`/README.
+
+---
+
+## 2026-12-23 — Acesso pela AMS, não por telnet no NE
+
+**Pedido (dono, 23/12/2026):** *"Atualmente pra se conectar à GPON só com hostname ou ip +
+credenciais telnet, isso não é prático. Preciso acessar OLT como no AMS — loga com meu usuário no
+servidor `<host-do-ams>` e de lá consulto e manipulo as GPONs."*
+
+**Estado hoje:** a v1 operacional pede **host + credenciais telnet do NE** (CLI 23, TL1 1023) por
+fonte (`docs/V1-OPERACIONAL-A.md`).
+
+**O que a demanda implica (arquitetura, não só tela):**
+
+- fonte passa a ser o **servidor AMS** (endereço + usuário do analista), não o NE;
+- o caminho de execução passa a ser o do AMS (serviço/NBI/JMX — ver
+  `suite-gpon-evidence/ams-busca-sn-20261223/INDEX.md`), possivelmente com um adaptador novo —
+  `docs/DECISOES.md` (2026-12-23 §2) já distingue "via serviço (NBI)" e "direto no NE"; a SPEC §7
+  corta o servidor do meio, portanto **esta demanda contraria a §7 no ponto do corte** — decisão do
+  dono prevalece, mas precisa virar errata quando for atacada;
+- credencial continua no cofre (`gpon-cofre`), nunca em arquivo/repo (repo é público: sem IP real).
+
+**Ordem:** registrada como **posterior** — o dono disse que pode ficar para depois se atrapalhar a
+ordem (Fase 0 → Fase 2).
+
+---
+
+## 2026-12-23 — Busca por SN é essencial (precisa de workaround)
+
+**Pedido (dono, 23/12/2026):** *"Busca por SN é essencial e deve haver um workaround. Se o próprio
+AMS faz, não consegue descobrir como o mecanismo funciona e recriá-lo? (AMS aberto caso queira
+consultar)."*
+
+**Estado hoje:** `find_onu_by_sn` = `NaoSuportado` no adaptador A ao vivo; a UI mostra busca
+desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL::` derruba o NE
+(`SARB`) — não há comando de "ache esta ONU pelo serial".
+
+**O que já apurei (evidência em `suite-gpon-evidence/ams-busca-sn-20261223/INDEX.md`):**
+
+- o "Find" do AMS **roda no servidor** (serviço JMX `QueryService` + `NeListService`), com
+  atributos de busca configurados **no servidor** — não é comando ao NE;
+- os dois WSDLs NBI capturados (`ManagedElementMgr`, `InventoryRetrievalMgrExtns`) **não** têm
+  busca por serial;
+- conclusão provisória: recriar a busca exige falar com o **servidor AMS** — o que converge com a
+  demanda acima.
+
+**Próximo passo proposto:** investigar o servidor AMS (conector JMX e serviços NBI) com o usuário do
+dono; é preciso autorização e escopo antes de tocar em rede.
