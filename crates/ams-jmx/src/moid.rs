@@ -32,6 +32,25 @@ fn de_texto(texto: &str) -> Option<Moid> {
     })
 }
 
+/// Os campos `(nome, valor)` de um id canônico, para montar o `MObjectId`. `None` se o texto não
+/// começa por `/elementNr=` ou se algum par foge de `letras=letras/dígitos`.
+pub fn campos(texto: &str) -> Option<Vec<(&str, &str)>> {
+    if !texto.starts_with(PREFIXO) {
+        return None;
+    }
+    fn simples(t: &str) -> bool {
+        !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric())
+    }
+    texto
+        .strip_prefix('/')?
+        .split('/')
+        .map(|par| {
+            par.split_once('=')
+                .filter(|(nome, valor)| simples(nome) && simples(valor))
+        })
+        .collect()
+}
+
 /// Texto ou número inteiro (primitivo ou em caixa), como texto.
 pub(crate) fn escalar(g: &Grafo, v: Valor) -> Option<String> {
     match v {

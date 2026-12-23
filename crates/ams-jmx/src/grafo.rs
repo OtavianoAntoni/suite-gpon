@@ -231,41 +231,6 @@ impl Grafo {
             .collect()
     }
 
-    /// Traz os objetos de `outro` para esta arena e devolve `raiz` já renumerada. Serve para pôr
-    /// no mesmo fluxo argumentos lidos de moldes diferentes.
-    pub fn anexar(&mut self, outro: Grafo, raiz: Valor) -> Valor {
-        let base = self.objetos.len();
-        let mover = |v: &mut Valor| {
-            if let Valor::Ref(i) = v {
-                *i += base;
-            }
-        };
-        for mut objeto in outro.objetos {
-            match &mut objeto {
-                Objeto::Instancia { partes, .. } => {
-                    for parte in partes {
-                        parte.campos.iter_mut().for_each(mover);
-                        for item in &mut parte.proprios {
-                            if let Item::Objeto(v) = item {
-                                mover(v);
-                            }
-                        }
-                    }
-                }
-                Objeto::Colecao { itens, .. }
-                | Objeto::Involucro { itens, .. }
-                | Objeto::Matriz { itens, .. } => itens.iter_mut().for_each(mover),
-                Objeto::Texto(_)
-                | Objeto::Enumeracao { .. }
-                | Objeto::MatrizPrimitiva { .. } => {}
-            }
-            self.objetos.push(objeto);
-        }
-        let mut raiz = raiz;
-        mover(&mut raiz);
-        raiz
-    }
-
     /// Árvore legível, para diagnosticar uma resposta de formato ainda não mapeado.
     pub fn descrever(&self, raiz: Valor) -> String {
         let mut saida = String::new();

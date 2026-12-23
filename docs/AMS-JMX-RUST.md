@@ -43,13 +43,37 @@ Medições do servidor em `docs/AMS-REMOTING-9999.md`; evidência local em
 5. Limite de sessões e bloqueio de conta no AMS: **uma tentativa por vez**, credencial recusada
    (`Erro::Recusado`) **não** se repete.
 
+## Marco 4 (23/12/2026) — escrito, **ainda não compilado nem testado**
+
+A sessão que escreveu não tinha permissão para `cargo`, `java` nem `javap`. Vale o que os testes
+disserem; o "43 testes" acima é do marco 3.
+
+- `argumentos.rs`: critérios, `MObjectType` e `MObjectId` em Rust puro. `--find` não exige mais
+  `AMS_MOLDE` (que fica só para comparação); `AMS_MOLDE_IDS` saiu, no lugar `--gui --ne <N>`.
+- `--find` pergunta por `ont` **e** `ng2Ont`. Ao vivo só foi provado `ont` sozinho.
+  `hashCode` = `31*domínio.hashCode() + serviço.hashCode()` (bate com o oráculo de `ont`).
+- `--alias <texto> --ne <N> [--tipo …]`: `QueryService.findObjectsByType`, um NE e um tipo por vez,
+  exige `AMS_AUTORIZA_AMPLO=1` (R1). Não medido: qual texto o servidor compara e o formato da
+  resposta.
+
+### VLAN
+
+- **SMA não serve:** dos atributos deste AMS, os de "vlan" são só `vlanMACAddressPseudo` (MAC); não há
+  VLAN de serviço. Logo `findCustomers` não busca por VLAN.
+- **`QueryService` não tem critério de VLAN:** as classes `*Criteria` de `axs-queries-api.jar` são
+  `NeCriteria`, `SlotCriteria`, `ShelveCriteria`, `AppliqueCriteria`, `BoardCriteria`.
+- **Candidato (não medido):** a VLAN aparece como objeto de associação porta↔VLAN
+  (`gponL2VlanPortAssoc`, `ng2GponL2VlanPortAssoc`, `l2VlanPortAssoc`). Se o nome desse objeto
+  trouxer o id da VLAN, `--alias <vlan> --ne <N> --tipo gponL2VlanPortAssoc` devolve o `MObjectId`
+  com a ONT. Atenção: o trecho mínimo é de 3 caracteres.
+- **Outro caminho (não explorado):** `basicIdmQueryService.queryData(BidmQueryArgument)`, consulta de
+  inventário por atributo; custo alto provável (R1) e argumento ainda não mapeado.
+
 ## Aberto / próximos passos
 
-- **Molde:** o `--find` usa `AMS_MOLDE` (bytes gerados pelo oráculo Java `OraculoRiver`, patch do
-  serial). O certo é construir os argumentos **em Rust puro** (os SUID e campos já são conhecidos) e
-  aposentar o molde e o oráculo.
-- `MObjectId` → string canônica (`/elementNr=…/…`) e `QueryService.findCustomers(List, Collection)`
-  (o overload que a GUI usa, com NE ids) — marco 3 em curso.
+- Gerar os arquivos novos do `OraculoRiver` (dois tipos e `findObjectsByType`) e rodar os testes.
+  Se `oraculo_dos_dois_tipos` falhar no segundo `m_domain`, o Java compartilha o texto do domínio:
+  ajustar `argumentos::criterios`.
 - `elementNr` do `MObjectId` ≠ `neId` do inventário NBI (149 × 81): mapeamento em aberto.
 - **Integração na suíte (decisão do dono):** hoje `find_onu_by_sn` responde `NaoSuportado` (varredura
   de PONs, R1). Com este crate, a busca pode ir **pelo AMS** — mas isso exige a suíte pedir

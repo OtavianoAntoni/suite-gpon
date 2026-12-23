@@ -22,27 +22,16 @@
 //!
 //! # Cobertura
 //!
-//! O molde pergunta só por `nemodel.iSAM.6.2:service=ont`. O AMS também tem o atributo em
-//! `service=ng2Ont`; ONT desse tipo não é achada por este molde.
+//! A busca pergunta pelos dois tipos que têm o atributo neste AMS, `service=ont` e
+//! `service=ng2Ont` ([`TIPOS_ONT`]). Ao vivo só foi provada a forma com `ont` sozinho.
 //!
-//! # Molde
+//! # Argumentos
 //!
-//! Os argumentos saem de um **molde**: os bytes que o river do próprio cliente AMS produz para a
-//! lista de critérios com [`MARCADOR_SERIAL`] no lugar do serial (`oraculo/OraculoRiver.java`).
-//! Aqui o molde é decodificado, o marcador (e a constante do operador) são trocados e tudo é
-//! reescrito dentro do `invoke`. Assim nenhum SUID ou nome de campo das classes da Nokia é
-//! adivinhado.
-//!
-//! Quadro classe → SUID:
-//!
-//! | classe | SUID | origem |
-//! |---|---|---|
-//! | `javax.management.ObjectName` | 1081892073854801359 | fonte do JDK; provado ao vivo |
-//! | `com.alcatel.axs.app.sma.SmaGroupVO` | 1 | resposta do servidor (só leitura) |
-//! | `com.alcatel.axs.app.sma.SmaAttributeVO` | 1 | resposta do servidor (só leitura) |
-//! | `CustomerCriteria`, `CustomerCriteriaAttribute`, `MObjectType` | 1 | oráculo |
-//! | `CustomerOperator` | não se aplica | enum: o river manda só nome e constante |
+//! São montados em Rust ([`crate::argumentos`]). O caminho do **molde** ([`mensagem_do_molde`], os
+//! bytes que o river do cliente produz com [`MARCADOR_SERIAL`] no lugar do serial) fica só para
+//! comparar com o oráculo (`oraculo/OraculoRiver.java`).
 
+use crate::argumentos::{self, TipoMo, CLASSE_CRITERIO, CLASSE_OPERADOR};
 use crate::decodificar::decodificar;
 use crate::grafo::{Classe, Grafo, Objeto, Valor};
 use crate::moid::{self, Moid};
@@ -54,13 +43,12 @@ pub const OBJETO_GUI: &str = "application.queries:service=queryService,type=vadd
 pub const OPERACAO: &str = "findCustomers";
 /// Precisa ser igual à constante do `OraculoRiver.java`.
 pub const MARCADOR_SERIAL: &str = "AMSJMXMOLDESERIAL";
-/// Atributo que o molde pesquisa.
+/// Atributo pesquisado.
 pub const ATRIBUTO_SERIAL: &str = "bponOntSerialNumber";
+/// Tipos de ONT com o atributo, na ordem do `put`.
+pub const TIPOS_ONT: [TipoMo; 2] = [TipoMo::ONT, TipoMo::NG2_ONT];
 const ASSINATURA: &str = "java.util.List";
 const ASSINATURA_IDS: &str = "java.util.Collection";
-const CLASSE_CRITERIO: &str = "com.alcatel.axs.api.bidm.CustomerCriteria";
-const CLASSE_OPERADOR: &str = "com.alcatel.axs.api.bidm.CustomerOperator";
-const CLASSE_MOID: &str = "com.alcatel.axs.management.naming.MObjectId";
 
 /// Constantes de `CustomerOperator` aceitas. Ver o aviso de custo no topo do módulo.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,8 +91,8 @@ impl Operador {
 pub enum Alvo<'a> {
     Sma,
     Gui {
-        /// Molde `ArrayList<MObjectId>` do oráculo (restringe a busca); `None` manda lista vazia.
-        ids: Option<&'a [u8]>,
+        /// Ids canônicos (ex.: `/elementNr=9`) que restringem a busca; vazio manda lista vazia.
+        ids: &'a [&'a str],
     },
 }
 
@@ -157,33 +145,28 @@ fn preencher(molde: &[u8], serial: &str, operador: Operador) -> Resultado<(Grafo
 }
 
 /// O 2º argumento do caminho da GUI, dentro do mesmo grafo dos critérios.
-fn colecao_de_ids(g: &mut Grafo, ids: Option<&[u8]>) -> Resultado<Valor> {
-    let Some(molde) = ids else {
-        return Ok(g.inserir(Objeto::Colecao {
-            tipo: ID_CC_ARRAY_LIST,
-            itens: Vec::new(),
-        }));
-    };
-    let (outro, raiz) = decodificar(molde)?;
-    match outro.itens(raiz) {
-        Some(itens @ [_, ..])
-            if itens
-                .iter()
-                .all(|&v| outro.nome_da_classe(v) == Some(CLASSE_MOID)) => {}
-        _ => return Err(protocolo("o molde de ids não é uma lista de MObjectId")),
-    }
-    Ok(g.anexar(outro, raiz))
+fn colecao_de_ids(g: &mut Grafo, ids: &[&str]) -> Resultado<Valor> {
+    let itens = ids
+        .iter()
+        .map(|&id| -> Resultado<Valor> {
+            let campos = moid::campos(id)
+                .ok_or_else(|| protocolo("id de MObjectId inválido (/elementNr=…)"))?;
+            Ok(argumentos::mobject_id(g, &campos))
+        })
+        .collect::<Resultado<Vec<_>>>()?;
+    Ok(g.inserir(Objeto::Colecao {
+        tipo: ID_CC_ARRAY_LIST,
+        itens,
+    }))
 }
 
-/// Mensagem `invoke` completa para `findCustomers`.
-pub fn mensagem(
-    molde: &[u8],
-    serial: &str,
-    operador: Operador,
+/// Põe os critérios, já no grafo, dentro do `invoke` do alvo.
+fn invocacao(
+    mut g: Grafo,
+    criterios: Valor,
     alvo: Alvo<'_>,
     correlacao: u32,
 ) -> Resultado<Vec<u8>> {
-    let (mut g, criterios) = preencher(molde, serial, operador)?;
     match alvo {
         Alvo::Sma => jmx::invocar_com_argumentos(
             correlacao,
@@ -207,12 +190,51 @@ pub fn mensagem(
     }
 }
 
-/// [`mensagem`] no caminho provado: `SmaService`, `EQUAL`.
-pub fn mensagem_find(molde: &[u8], serial: &str, correlacao: u32) -> Resultado<Vec<u8>> {
-    mensagem(molde, serial, Operador::Igual, Alvo::Sma, correlacao)
+/// Mensagem `invoke` completa para `findCustomers`, nos [`TIPOS_ONT`].
+pub fn mensagem(
+    serial: &str,
+    operador: Operador,
+    alvo: Alvo<'_>,
+    correlacao: u32,
+) -> Resultado<Vec<u8>> {
+    mensagem_com_tipos(&TIPOS_ONT, serial, operador, alvo, correlacao)
 }
 
-/// `classe → SUID` de tudo que o fluxo descreve, para registrar no quadro acima.
+fn mensagem_com_tipos(
+    tipos: &[TipoMo],
+    serial: &str,
+    operador: Operador,
+    alvo: Alvo<'_>,
+    correlacao: u32,
+) -> Resultado<Vec<u8>> {
+    validar_serial(serial)?;
+    let serial = serial.to_ascii_uppercase();
+    let mut g = Grafo::default();
+    let criterios = argumentos::criterios(
+        &mut g,
+        tipos,
+        ATRIBUTO_SERIAL,
+        operador.constante(),
+        &serial,
+    );
+    invocacao(g, criterios, alvo, correlacao)
+}
+
+/// Como [`mensagem`], mas com os critérios tirados de um molde do oráculo (os tipos são os dele).
+/// Só para comparação.
+pub fn mensagem_do_molde(
+    molde: &[u8],
+    serial: &str,
+    operador: Operador,
+    alvo: Alvo<'_>,
+    correlacao: u32,
+) -> Resultado<Vec<u8>> {
+    let (g, criterios) = preencher(molde, serial, operador)?;
+    invocacao(g, criterios, alvo, correlacao)
+}
+
+/// `classe → SUID` de tudo que o fluxo descreve, para conferir com o quadro de
+/// [`crate::argumentos`].
 pub fn quadro_suid(fluxo: &[u8]) -> Resultado<Vec<(String, i64)>> {
     fn juntar(classe: &Classe, quadro: &mut Vec<(String, i64)>) {
         match classe {
@@ -322,6 +344,7 @@ mod testes {
     use std::rc::Rc;
 
     use super::*;
+    use crate::argumentos::CLASSE_MOID;
     use crate::grafo::{Campo, DescritorClasse, Parte};
     use crate::moid::testes::{instancia, lista, moid_sintetico};
     use crate::river::{Codificador, VERSAO};
@@ -381,10 +404,46 @@ mod testes {
         v
     }
 
+    fn vezes(palheiro: &[u8], agulha: &[u8]) -> usize {
+        palheiro.windows(agulha.len()).filter(|j| *j == agulha).count()
+    }
+
+    fn sma(serial: &str, operador: Operador) -> Resultado<Vec<u8>> {
+        mensagem(serial, operador, Alvo::Sma, 2)
+    }
+
+    fn do_molde(molde: &[u8], serial: &str) -> Resultado<Vec<u8>> {
+        mensagem_do_molde(molde, serial, Operador::Igual, Alvo::Sma, 2)
+    }
+
+    #[test]
+    fn invoke_em_rust_com_os_dois_tipos() {
+        let m = sma("teste0000001", Operador::Igual).unwrap();
+        assert_eq!(&m[..8], &[0x0C, 0, 0, 0, 2, 0x06, 0x02, 0x04]);
+        let mut meio = vec![0x05, 0, 0, 0, 1, 0x53, 1, 0x5A, 0x04, 0x09];
+        meio.extend_from_slice(&utf(CLASSE_CRITERIO));
+        assert!(contem(&m, &meio));
+        // `HashMap`: 16 baldes, 2 entradas.
+        assert!(contem(&m, &[0x32, 8, 0, 0, 0, 16, 0, 0, 0, 2]));
+        // Cada tipo com o seu domínio; `ont` antes (mesmo balde, ordem do `put`).
+        assert_eq!(vezes(&m, &texto_curto("nemodel.iSAM.6.2")), 2);
+        let posicao = |a: Vec<u8>| m.windows(a.len()).position(|j| j == a).unwrap();
+        assert!(posicao(texto_curto("ont")) < posicao(texto_curto("ng2Ont")));
+        assert!(contem(&m, &0x35A3_8A57_u32.to_be_bytes()));
+        assert!(contem(&m, &0xF71A_55FE_u32.to_be_bytes()));
+        // O nome do atributo é um literal: escrito uma vez, depois só referência.
+        assert_eq!(vezes(&m, &texto_curto(ATRIBUTO_SERIAL)), 1);
+        // minúsculas viram maiúsculas.
+        let mut fim = texto_curto("TESTE0000001");
+        fim.extend_from_slice(&[0x09, 0, 0, 0, 1]);
+        fim.extend_from_slice(&utf("java.util.List"));
+        assert!(m.ends_with(&fim));
+    }
+
     #[test]
     fn invoke_com_o_serial_no_lugar_do_marcador() {
         let molde = molde_sintetico("EQUAL", MARCADOR_SERIAL);
-        let m = mensagem_find(&molde, "teste0000001", 2).unwrap();
+        let m = do_molde(&molde, "teste0000001").unwrap();
         assert_eq!(&m[..8], &[0x0C, 0, 0, 0, 2, 0x06, 0x02, 0x04]);
         let mut meio = vec![0x35, 0x08];
         meio.extend_from_slice(&utf("findCustomers"));
@@ -402,11 +461,10 @@ mod testes {
 
     #[test]
     fn troca_o_operador() {
-        let molde = molde_sintetico("EQUAL", MARCADOR_SERIAL);
         for nome in ["like", "CONTAINS", "Begin_With"] {
             let op = Operador::de_nome(nome).unwrap();
             assert!(op.custo_desconhecido());
-            let m = mensagem(&molde, "TESTE0000001", op, Alvo::Sma, 2).unwrap();
+            let m = sma("TESTE0000001", op).unwrap();
             assert!(contem(&m, &utf(op.constante())), "{nome}");
             assert!(!contem(&m, &utf("EQUAL")), "{nome}");
         }
@@ -416,9 +474,8 @@ mod testes {
 
     #[test]
     fn gui_sem_ids_manda_lista_vazia() {
-        let molde = molde_sintetico("EQUAL", MARCADOR_SERIAL);
-        let alvo = Alvo::Gui { ids: None };
-        let m = mensagem(&molde, "TESTE0000001", Operador::Igual, alvo, 2).unwrap();
+        let alvo = Alvo::Gui { ids: &[] };
+        let m = mensagem("TESTE0000001", Operador::Igual, alvo, 2).unwrap();
         assert!(contem(&m, OBJETO_GUI.as_bytes()));
         let mut fim = texto_curto("TESTE0000001");
         fim.extend_from_slice(&[0x52, 0x5A, 0x09, 0, 0, 0, 2]);
@@ -428,26 +485,21 @@ mod testes {
     }
 
     #[test]
-    fn gui_com_ids_exige_lista_de_mobjectid() {
-        let ids = |classe: &str| {
-            let mut g = Grafo::default();
-            let texto = g.texto("/elementNr=9");
-            let id = instancia(&mut g, classe, &[("m_texto", texto)]);
-            let raiz = lista(&mut g, vec![id]);
-            codificar(&g, raiz)
+    fn gui_com_ids_monta_mobjectid() {
+        let alvo = Alvo::Gui {
+            ids: &["/elementNr=9"],
         };
-        let molde = molde_sintetico("EQUAL", MARCADOR_SERIAL);
-        let bom = ids(CLASSE_MOID);
-        let alvo = Alvo::Gui { ids: Some(&bom) };
-        let m = mensagem(&molde, "TESTE0000001", Operador::Igual, alvo, 2).unwrap();
-        let mut meio = vec![0x53, 1, 0x5A, 0x04, 0x09];
-        meio.extend_from_slice(&utf(CLASSE_MOID));
-        assert!(contem(&m, &meio));
-        assert!(contem(&m, &texto_curto("/elementNr=9")));
+        let m = mensagem("TESTE0000001", Operador::Igual, alvo, 2).unwrap();
+        assert!(contem(&m, &utf(CLASSE_MOID)));
+        assert!(contem(&m, &utf("java.util.LinkedHashMap")));
+        assert!(contem(&m, &texto_curto("elementNr")));
+        assert!(contem(&m, &texto_curto("9")));
 
-        for ruim in [ids("teste.Outra"), molde_sintetico("EQUAL", "x")] {
-            let alvo = Alvo::Gui { ids: Some(&ruim) };
-            assert!(mensagem(&molde, "TESTE0000001", Operador::Igual, alvo, 2).is_err());
+        for ruim in ["", "/elementNr=", "/rackNr=1", "/elementNr=9/x", "/elementNr=*"] {
+            let ids = [ruim];
+            let alvo = Alvo::Gui { ids: &ids };
+            let r = mensagem("TESTE0000001", Operador::Igual, alvo, 2);
+            assert!(r.is_err(), "{ruim}");
         }
     }
 
@@ -455,12 +507,13 @@ mod testes {
     fn recusa_curinga_molde_com_outro_operador_e_molde_sem_marcador() {
         let bom = molde_sintetico("EQUAL", MARCADOR_SERIAL);
         for serial in ["", "ABC", "TESTE000*", "TESTE%000001", "TEST:0000001"] {
-            assert!(mensagem_find(&bom, serial, 2).is_err(), "{serial}");
+            assert!(do_molde(&bom, serial).is_err(), "{serial}");
+            assert!(sma(serial, Operador::Igual).is_err(), "{serial}");
         }
         let like = molde_sintetico("LIKE", MARCADOR_SERIAL);
-        assert!(mensagem_find(&like, "TESTE0000001", 2).is_err());
+        assert!(do_molde(&like, "TESTE0000001").is_err());
         let fixo = molde_sintetico("EQUAL", "outro");
-        assert!(mensagem_find(&fixo, "TESTE0000001", 2).is_err());
+        assert!(do_molde(&fixo, "TESTE0000001").is_err());
     }
 
     #[test]
@@ -547,6 +600,13 @@ mod testes {
         std::fs::read(pasta.join(arquivo)).ok()
     }
 
+    /// Os argumentos montados em Rust, só com `ont`, contra o fluxo do cliente. O oráculo grava só
+    /// o fluxo; a nossa mensagem tem 6 bytes antes dele.
+    fn nosso_fluxo(tipos: &[TipoMo], alvo: Alvo<'_>) -> Vec<u8> {
+        let m = mensagem_com_tipos(tipos, MARCADOR_SERIAL, Operador::Igual, alvo, 2).unwrap();
+        m[6..].to_vec()
+    }
+
     /// A prova byte a byte contra o river do cliente. Só roda depois que o `OraculoRiver` gerar
     /// os arquivos (fora do repositório).
     #[test]
@@ -561,34 +621,47 @@ mod testes {
         let (g, raiz) = decodificar(&molde).unwrap();
         assert_eq!(codificar(&g, raiz), molde, "ida e volta do molde");
 
-        // Com o próprio marcador como serial, o caminho de produção tem de reproduzir o fluxo
-        // do cliente. O oráculo grava só o fluxo; a nossa mensagem tem 6 bytes antes dele.
-        let nosso = mensagem_find(&molde, MARCADOR_SERIAL, 2).unwrap();
-        assert_eq!(&nosso[6..], &invoke[..]);
+        assert_eq!(nosso_fluxo(&[TipoMo::ONT], Alvo::Sma), invoke, "Rust puro");
+        assert_eq!(&do_molde(&molde, MARCADOR_SERIAL).unwrap()[6..], &invoke[..]);
         println!("quadro SUID: {:?}", quadro_suid(&molde).unwrap());
+    }
+
+    /// `ont` + `ng2Ont` no mesmo mapa.
+    #[test]
+    fn oraculo_dos_dois_tipos() {
+        let Some(invoke) = evidencia("findCustomers-2tipos-invoke.bin") else {
+            eprintln!("oráculo de dois tipos ausente: teste não verificou nada");
+            return;
+        };
+        assert_eq!(nosso_fluxo(&TIPOS_ONT, Alvo::Sma), invoke);
     }
 
     /// Idem para o caminho da GUI: lista vazia e, se gerado, restrito a `MObjectId`.
     #[test]
     fn oraculo_do_caminho_da_gui() {
-        let Some(molde) = evidencia("findCustomers-molde.bin") else {
-            eprintln!("oráculo ausente: teste não verificou nada");
-            return;
-        };
-        let nosso = |ids: Option<&[u8]>| {
-            let alvo = Alvo::Gui { ids };
-            mensagem(&molde, MARCADOR_SERIAL, Operador::Igual, alvo, 2).unwrap()
-        };
         match evidencia("queryFindCustomers-invoke.bin") {
-            Some(invoke) => assert_eq!(&nosso(None)[6..], &invoke[..]),
+            Some(invoke) => {
+                let alvo = Alvo::Gui { ids: &[] };
+                assert_eq!(nosso_fluxo(&[TipoMo::ONT], alvo), invoke);
+            }
             None => eprintln!("invoke da GUI ausente: não verificado"),
         }
-        match (
+        let (Some(textos), Some(lista), Some(invoke)) = (
+            evidencia("moid-lista.txt"),
             evidencia("moid-lista.bin"),
             evidencia("queryFindCustomers-ids-invoke.bin"),
-        ) {
-            (Some(ids), Some(invoke)) => assert_eq!(&nosso(Some(&ids))[6..], &invoke[..]),
-            _ => eprintln!("invoke com ids ausente: não verificado"),
-        }
+        ) else {
+            eprintln!("invoke com ids ausente: não verificado");
+            return;
+        };
+        let textos = String::from_utf8(textos).unwrap();
+        let ids: Vec<&str> = textos.lines().collect();
+
+        let mut g = Grafo::default();
+        let raiz = colecao_de_ids(&mut g, &ids).unwrap();
+        assert_eq!(codificar(&g, raiz), lista, "MObjectId em Rust puro");
+
+        let alvo = Alvo::Gui { ids: &ids };
+        assert_eq!(nosso_fluxo(&[TipoMo::ONT], alvo), invoke);
     }
 }

@@ -29,6 +29,8 @@ def main():
     if not HOST:
         raise SystemExit("defina AMS_HOST=<host-do-ams>")
     env = dict(os.environ, AMS_HOST=HOST, AMS_USER=u, AMS_PASS=p)
+    if "--amplo" in sys.argv:
+        env["AMS_AUTORIZA_AMPLO"] = "1"
     if "--sem-login" in sys.argv:
         env["AMS_SEM_LOGIN"] = "1"
     if "--cert-sha256" in sys.argv:
@@ -36,7 +38,9 @@ def main():
     if "--molde" in sys.argv:
         env["AMS_MOLDE"] = sys.argv[sys.argv.index("--molde") + 1]
     args = []
-    if "--find" in sys.argv:
+    if "--" in sys.argv:
+        args = sys.argv[sys.argv.index("--") + 1:]
+    elif "--find" in sys.argv:
         args = ["--find", sys.argv[sys.argv.index("--find") + 1]]
     r = subprocess.run([BIN] + args, capture_output=True, text=True, env=env, timeout=180)
     print(((r.stdout or "") + (r.stderr or "")).replace(p, "<redacted>"))
