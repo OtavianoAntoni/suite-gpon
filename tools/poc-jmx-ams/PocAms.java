@@ -93,7 +93,13 @@ public class PocAms {
                         System.out.println("   id=" + cli.getId() + " type=" + cli.getType());
                         if (cli.getAttributes() != null) {
                             for (Object a : cli.getAttributes()) {
-                                System.out.println("     " + String.valueOf(a).replaceAll("\\s+", " "));
+                                if (a instanceof com.alcatel.axs.app.sma.AttributeDataVO) {
+                                    com.alcatel.axs.app.sma.AttributeDataVO av =
+                                            (com.alcatel.axs.app.sma.AttributeDataVO) a;
+                                    System.out.println("     " + av.getName() + " = " + av.getValue());
+                                } else {
+                                    System.out.println("     " + String.valueOf(a).replaceAll("\\s+", " "));
+                                }
                             }
                         }
                     }
@@ -123,7 +129,7 @@ public class PocAms {
 
             String mbeans = System.getenv("AMS_MBEANS");
             if (mbeans != null && !mbeans.trim().isEmpty()) {
-                for (String nm : mbeans.split(",")) {
+                for (String nm : mbeans.split(";")) {  /* ObjectName tem virgula: separador e ; */
                     ObjectName on = new ObjectName(nm.trim());
                     if (!mb.isRegistered(on)) { System.out.println("== " + nm + " NAO registrado"); continue; }
                     MBeanInfo mi = mb.getMBeanInfo(on);

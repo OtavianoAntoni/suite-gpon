@@ -85,8 +85,12 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
   `application.queries:service=queryService,type=vaddapp` → `QueryService.findCustomers(List, Collection)`;
 - `findCustomers(EQUAL bponOntSerialNumber, <serial da coleta>)` → **0**: inconclusivo (a ONT pode não
   estar na base SMA; ou o critério precisa da coleção de NEs, como o cliente monta);
+- **PROVADO (23/12/2026, serial real do dono):** `SmaService.findCustomers(EQUAL bponOntSerialNumber, <sn>)`
+  devolve **1 ONT** — MObjectId `elementNr=<ne>/rackNr=1/subrackNr=1/slotNr=<slot>/portNr=<pon>/ontNr=<ont>`
+  — e o próprio atributo `bponOntSerialNumber`; ~6 s no PoC (dono relata ~40 s pela GUI).
+  Ou seja: **a busca por SN existe no AMS e é alcançável com o usuário do analista**;
 - **não testado:** operador `LIKE`/`CONTAINS` (custo desconhecido — R1) e o overload com neIds;
-  escrita não se testa.
+  escrita não se testa. Mapear `elementNr` → nome/IP do NE precisa de outra leitura (não feita).
 
 Evidência local: `suite-gpon-evidence/ams-poc-jmx-20261223/INDEX.md`,
 `suite-gpon-evidence/ams-busca-sn-20261223/INDEX.md` +
