@@ -77,6 +77,11 @@ fn executar(host: &str, porta: u16, usuario: &str, senha: &str) -> Resultado<boo
         resposta.corpo.len()
     );
     print!("{}", hexdump(&resposta.corpo, 256));
+    // Opcional: grava o corpo cru (bytes do river) para virar fixture/decodificacao offline.
+    if let Some(caminho) = ambiente("AMS_DUMP") {
+        std::fs::write(&caminho, &resposta.corpo).map_err(Erro::Io)?;
+        println!("corpo cru salvo em {caminho} ({} bytes)", resposta.corpo.len());
+    }
     Ok(resposta.sucesso)
 }
 
