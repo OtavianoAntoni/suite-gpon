@@ -103,6 +103,19 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
 - **não testado:** operador `LIKE`/`CONTAINS` (custo desconhecido — R1) e o overload com neIds;
   escrita não se testa. Mapear `elementNr` → nome/IP do NE precisa de outra leitura (não feita).
 
+**Opção 1 (protocolo em Rust) — marco 1 provado ao vivo (23/12/2026):**
+
+- `crates/ams-jmx` implementa o protocolo (quadro `[u32][opcode][payload]`, `CAPABILITIES`,
+  `STARTTLS`, TLS, SASL `PLAIN`, canal `jmx`, `INVOKE`); 21 testes unitários, sem rede.
+- sonda (`cargo run -p ams-jmx --bin ams-probe`, credencial do cofre, uma tentativa):
+  `1 TCP ok` · `2 STARTTLS ok` · `3 TLS ok` (certificado fixado por SHA-256) ·
+  `4 mecanismos SASL: ["PLAIN"]` · `5 SASL PLAIN ok` · `CONECTOU` ·
+  `getSmaGroups: SUCESSO, 1211 bytes de resposta`.
+- protocolo decodificado em `docs/AMS-REMOTING-9999.md` (o servidor fala primeiro; TLS só depois do
+  STARTTLS; SASL PLAIN em bytes crus).
+- **falta (marco 2):** ler o river e desserializar a resposta (`SmaGroupVO`), codificar argumentos de
+  `findCustomers` (`MObjectType`, `CustomerCriteria`, `CustomerOperator`), mensagens em vários quadros.
+
 Evidência local: `suite-gpon-evidence/ams-poc-jmx-20261223/INDEX.md`,
 `suite-gpon-evidence/ams-busca-sn-20261223/INDEX.md` +
 `ams-sumicity-20261223/raw/nbi_services_index.html`.
