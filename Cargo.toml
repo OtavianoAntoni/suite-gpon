@@ -8,6 +8,7 @@ members = [
     "crates/app",
     "crates/cofre",
     "crates/mock-ne-nokia",
+    "crates/ams-jmx",
     "src-tauri",
 ]
 

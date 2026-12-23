@@ -41,6 +41,8 @@ public class PocAms {
 
         /* Elytron: a credencial do usuario do analista, disposta para qualquer host. */
         AuthenticationConfiguration ac = AuthenticationConfiguration.empty()
+                .setSaslMechanismSelector(org.wildfly.security.sasl.SaslMechanismSelector.DEFAULT
+                        .forbidMechanism("JBOSS-LOCAL-USER"))
                 .useName(user)
                 .usePassword(pass.toCharArray());
         /* O servidor apresenta certificado autoassinado (CN=5520 AMS) e o keystore do cliente e PKCS12
