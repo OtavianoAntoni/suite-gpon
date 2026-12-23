@@ -1,6 +1,7 @@
 //! Mensagens do remoting-jmx, protocolo v2 (`wildfly/remoting-jmx`, tag `3.0.4.Final`).
 //! Cada mensagem daqui é uma mensagem de canal do Remoting.
 
+use crate::grafo::{Grafo, Valor};
 use crate::river;
 use crate::wire::Leitor;
 use crate::{protocolo, Resultado};
@@ -48,20 +49,47 @@ pub fn iniciar(correlacao: u32) -> Vec<u8> {
 }
 
 /// `invoke(objeto, operacao, new Object[0], new String[0])`.
-pub fn invocar_sem_argumentos(correlacao: u32, objeto: &str, operacao: &str) -> Vec<u8> {
-    let mut m = vec![INVOKE];
-    m.extend_from_slice(&correlacao.to_be_bytes());
-    m.push(TIPO_OBJECT_NAME);
+pub fn invocar_sem_argumentos(
+    correlacao: u32,
+    objeto: &str,
+    operacao: &str,
+) -> Resultado<Vec<u8>> {
+    invocar_com_argumentos(correlacao, &mut Grafo::default(), objeto, operacao, &[], &[])
+}
+
+/// `invoke` com parâmetros que vivem em `grafo`. O `ObjectName` e os parâmetros dividem os
+/// caches do mesmo marshaller; cada parâmetro é um `writeObject` sem marcador próprio.
+pub fn invocar_com_argumentos(
+    correlacao: u32,
+    grafo: &mut Grafo,
+    objeto: &str,
+    operacao: &str,
+    parametros: &[Valor],
+    assinatura: &[&str],
+) -> Resultado<Vec<u8>> {
+    let nome = grafo.object_name(objeto);
+    let mut c = river::Codificador::default();
+    c.saida.push(INVOKE);
+    c.saida.extend_from_slice(&correlacao.to_be_bytes());
+    c.saida.push(TIPO_OBJECT_NAME);
     // Daqui em diante é o fluxo do marshaller.
-    m.push(river::VERSAO);
-    river::object_name(&mut m, objeto);
-    m.push(TIPO_STRING);
-    river::write_utf(&mut m, operacao);
-    m.push(TIPO_OBJECT_ARRAY);
-    m.extend_from_slice(&0u32.to_be_bytes());
-    m.push(TIPO_STRING_ARRAY);
-    m.extend_from_slice(&0u32.to_be_bytes());
-    m
+    c.saida.push(river::VERSAO);
+    c.objeto(grafo, nome)?;
+    c.saida.push(TIPO_STRING);
+    river::write_utf(&mut c.saida, operacao);
+    c.saida.push(TIPO_OBJECT_ARRAY);
+    c.saida
+        .extend_from_slice(&(parametros.len() as u32).to_be_bytes());
+    for &p in parametros {
+        c.objeto(grafo, p)?;
+    }
+    c.saida.push(TIPO_STRING_ARRAY);
+    c.saida
+        .extend_from_slice(&(assinatura.len() as u32).to_be_bytes());
+    for tipo in assinatura {
+        river::write_utf(&mut c.saida, tipo);
+    }
+    Ok(c.saida)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -117,7 +145,7 @@ mod testes {
 
     #[test]
     fn invoke_completo() {
-        let m = invocar_sem_argumentos(7, "d:k=v", "op");
+        let m = invocar_sem_argumentos(7, "d:k=v", "op").unwrap();
         assert_eq!(&m[..8], &[0x0C, 0, 0, 0, 7, 0x06, 0x02, 0x04]);
         let fim = [
             0x35, 0x08, 0, 0, 0, 2, b'o', b'p', 0x05, 0, 0, 0, 0, 0x09, 0, 0, 0, 0,

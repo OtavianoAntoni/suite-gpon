@@ -4,10 +4,14 @@
 //! SASL PLAIN, canal) → remoting-jmx 3.0.4 (protocolo v2) → jboss-marshalling "river".
 //! Medições do servidor: `docs/AMS-REMOTING-9999.md`.
 
+pub mod busca;
+pub mod decodificar;
+pub mod grafo;
 pub mod jmx;
 pub mod remoting;
 pub mod river;
 pub mod sessao;
+pub mod sma;
 pub mod tls;
 pub mod wire;
 

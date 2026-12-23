@@ -10,7 +10,7 @@ import sys
 
 VAULT = os.path.join(os.path.expanduser("~"), "Documents", "Processos", "Analyser", "credenciais",
                      "credenciais_otaviano.md")
-HOST = os.environ.get("AMS_HOST", "10.99.1.86")
+HOST = os.environ.get("AMS_HOST")  # obrigatorio; sem IP no repo (repo publico)
 BIN = os.environ.get("AMS_PROBE_BIN",
                      os.path.join(os.path.expanduser("~"), "dev", "suite-gpon", "target", "debug",
                                   "ams-probe.exe"))
@@ -26,12 +26,19 @@ def creds():
 
 def main():
     u, p = creds()
+    if not HOST:
+        raise SystemExit("defina AMS_HOST=<host-do-ams>")
     env = dict(os.environ, AMS_HOST=HOST, AMS_USER=u, AMS_PASS=p)
     if "--sem-login" in sys.argv:
         env["AMS_SEM_LOGIN"] = "1"
     if "--cert-sha256" in sys.argv:
         env["AMS_CERT_SHA256"] = sys.argv[sys.argv.index("--cert-sha256") + 1]
-    r = subprocess.run([BIN], capture_output=True, text=True, env=env, timeout=120)
+    if "--molde" in sys.argv:
+        env["AMS_MOLDE"] = sys.argv[sys.argv.index("--molde") + 1]
+    args = []
+    if "--find" in sys.argv:
+        args = ["--find", sys.argv[sys.argv.index("--find") + 1]]
+    r = subprocess.run([BIN] + args, capture_output=True, text=True, env=env, timeout=180)
     print(((r.stdout or "") + (r.stderr or "")).replace(p, "<redacted>"))
     print("exit", r.returncode)
 

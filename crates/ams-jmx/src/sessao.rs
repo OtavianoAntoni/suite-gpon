@@ -165,6 +165,12 @@ impl<'a, S: Read + Write> Canal<'a, S> {
     }
 }
 
+/// Correlação do `invoke` (o `BEGIN` usa a 1).
+pub const CORRELACAO_INVOKE: u32 = 2;
+
+/// Acima disto a mensagem precisaria ser partida em quadros, o que ainda não fazemos.
+const MAX_ENVIO: usize = 4096;
+
 /// Abre o canal `jmx`, negocia a v2 e executa uma operação sem argumentos.
 /// `conectou` é chamado quando a conexão JMX está pronta, antes do `invoke`.
 pub fn invocar<S: Read + Write>(
@@ -174,6 +180,20 @@ pub fn invocar<S: Read + Write>(
     operacao: &str,
     conectou: &mut dyn FnMut(),
 ) -> Resultado<jmx::Resposta> {
+    let pedido = jmx::invocar_sem_argumentos(CORRELACAO_INVOKE, objeto, operacao)?;
+    invocar_mensagem(s, id_canal, &pedido, conectou)
+}
+
+/// Como [`invocar`], com a mensagem `invoke` já montada (correlação [`CORRELACAO_INVOKE`]).
+pub fn invocar_mensagem<S: Read + Write>(
+    s: &mut S,
+    id_canal: u32,
+    pedido: &[u8],
+    conectou: &mut dyn FnMut(),
+) -> Resultado<jmx::Resposta> {
+    if pedido.len() > MAX_ENVIO {
+        return Err(protocolo(format!("pedido de {} bytes", pedido.len())));
+    }
     let mut canal = Canal::abrir(s, id_canal, jmx::CANAL)?;
 
     let mut versoes = jmx::ler_saudacao(&canal.receber()?)?;
@@ -195,8 +215,8 @@ pub fn invocar<S: Read + Write>(
     }
     conectou();
 
-    canal.enviar(&jmx::invocar_sem_argumentos(2, objeto, operacao))?;
-    jmx::ler_invocacao(&canal.receber()?, 2)
+    canal.enviar(pedido)?;
+    jmx::ler_invocacao(&canal.receber()?, CORRELACAO_INVOKE)
 }
 
 /// Avisa o fechamento, para o AMS liberar a sessão.
