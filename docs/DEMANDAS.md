@@ -72,5 +72,22 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
   Falta o **CLI Command Guide** do R6.x ou autorização para ler a ajuda (`show equipment ont index ?`)
   em **uma** OLT — o login gera alarme major no AMS.
 
-Evidência local: `suite-gpon-evidence/ams-busca-sn-20261223/INDEX.md` +
+**Rodada 3 — PoC JMX da porta 9999 (23/12/2026, read-only): funcionou**
+
+- o cliente fala `service:jmx:remote://<host>:9999` (constantes de `RemoteJMXDispatcher`),
+  `JMXConnectorFactory.connect(url, null)` — credencial pelo Subject/JAAS (Elytron), não pelo env;
+- PoC em `tools/poc-jmx-ams/` (JDK 1.8 e `wildfly-client-all.jar` do próprio cliente AMS): **autenticou
+  com o usuário do analista**, 185 domínios e **1102 MBeans** do AMS visíveis;
+- o caminho da busca por serial é `application.sma:service=SmaService` → `findCustomers(...)`; existem
+  `getSmaGroups()` (5 grupos, com **ONT** id 21) e `getSmaAttributes()` (132 atributos, com
+  **`bponOntSerialNumber`**, `ontSerialNumberPseudo`, `bponPonDiscovOntSerialNum`);
+- o cliente (`gui.queries.CustomerQueryRunner`) chama
+  `application.queries:service=queryService,type=vaddapp` → `QueryService.findCustomers(List, Collection)`;
+- `findCustomers(EQUAL bponOntSerialNumber, <serial da coleta>)` → **0**: inconclusivo (a ONT pode não
+  estar na base SMA; ou o critério precisa da coleção de NEs, como o cliente monta);
+- **não testado:** operador `LIKE`/`CONTAINS` (custo desconhecido — R1) e o overload com neIds;
+  escrita não se testa.
+
+Evidência local: `suite-gpon-evidence/ams-poc-jmx-20261223/INDEX.md`,
+`suite-gpon-evidence/ams-busca-sn-20261223/INDEX.md` +
 `ams-sumicity-20261223/raw/nbi_services_index.html`.
