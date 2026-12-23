@@ -89,6 +89,17 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
   devolve **1 ONT** — MObjectId `elementNr=<ne>/rackNr=1/subrackNr=1/slotNr=<slot>/portNr=<pon>/ontNr=<ont>`
   — e o próprio atributo `bponOntSerialNumber`; ~6 s no PoC (dono relata ~40 s pela GUI).
   Ou seja: **a busca por SN existe no AMS e é alcançável com o usuário do analista**;
+- **Opção 3 (MySQL direto) — viabilidade (23/12/2026):** o **DDL do AMS está dentro do cliente**
+  (`axs-application-server.jar` → `core_createSchema.sql`, 167 `CREATE TABLE`): tabelas
+  `SmaAttribute` (id, attributeName, objectType, unicityCheck…), `SmaAttributeData`
+  (attributeId, objectId, value, neId — PK `objectId`+`attributeId`, índice só em `neId`),
+  `SmaGroup`, `SmaNe` e `Ne` (id, name, aliasName…, sem IP). Consulta candidata: join
+  `SmaAttributeData` × `SmaAttribute` filtrando `attributeName='bponOntSerialNumber'` e `value=<sn>`
+  (+ `Ne.name` por `neId`). **Achado que trava:** **não há índice em `value`** → varredura completa de
+  `SmaAttributeData`; exige `EXPLAIN` antes e, se for `ALL`, índice/view/réplica (decisão do DBA) ou o
+  caminho JMX. O MySQL **não responde** na porta 3306 a partir da estação (timeout) — precisa de rota
+  ou execução no servidor. `elementNr` do `MObjectId` não bateu com `neId` do inventário NBI (149 × 81
+  do NE informado): mapeamento em aberto;
 - **não testado:** operador `LIKE`/`CONTAINS` (custo desconhecido — R1) e o overload com neIds;
   escrita não se testa. Mapear `elementNr` → nome/IP do NE precisa de outra leitura (não feita).
 
