@@ -52,4 +52,7 @@ Sem exceção autorizada até o momento. Soma-se à R1: consultar não autoriza 
 - Restrições de ouro: sem runtime dos legados · sem credencial em arquivo (cofre) · UI sem
   animação (o build quebra) · Fases 0–1 com testes 100% mock.
 - Estilo de trabalho do dono: respostas curtas em pt-BR com comando + saída real; sem roteiro de
-  terminal para ele (ele quer launcher/artefato pronto); commit/push só com pedido explícito.
+  terminal para ele (ele quer launcher/artefato pronto).
+- **Commit/push: automático a cada novidade** (decisão do dono, 23/12/2026 — a regra anterior, de
+  só comitar com pedido explícito, foi revogada). Comitar, empurrar para `origin/main` e conferir o
+  CI; não deixar trabalho verificado parado no disco.

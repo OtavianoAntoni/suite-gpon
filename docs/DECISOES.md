@@ -330,3 +330,15 @@ O que só apareceu no NE de verdade:
   comando medido.
 - O `cargo test --workspace` completo (com a casca Tauri) só fecha no CI (link MSVC); localmente
   valem `cargo test` dos crates std-only e `cargo check -p suite-gpon --tests`.
+
+---
+
+## 2026-12-23 (4) — commit/push automático a cada novidade
+
+**Decisão do dono (23/12/2026):** *"remova essa regra. Quero que atualize o repositório a cada
+novidade encontrada."* Cai a regra anterior ("commit/push só com pedido explícito do dono").
+
+Passa a valer: trabalho **verificado** (teste/build rodados) é comitado e empurrado para
+`origin/main` na hora, com o CI conferido depois. Continuing: `AGENTS.md` atualizado nos dois
+lugares (repo e cópia local). O que **não** muda: nada de segredo no repo (é público), e nada de
+comitar estado que não compila.
