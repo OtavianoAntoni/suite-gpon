@@ -1051,6 +1051,30 @@ mod testes {
         })
     }
 
+    /// O caso de uso âncora (§7.4) nas fixtures: as que vêm do NE com `queda=` agrupam; a do
+    /// piloto A (`nokia-7360`, montada da coleta real de 23/12) **não** tem hora de queda — nela
+    /// o esperado é `com_hora == 0` e nenhum cluster. Prometer massiva no NE real seria mentira.
+    #[test]
+    fn massiva_agrupa_onde_a_fixture_informa_hora_de_queda() {
+        let app = app();
+        let mut com_queda = 0;
+        for f in fontes_de(&app) {
+            let olt = olts_de(&app, &f.id).unwrap()[0].id.clone();
+            let pon = pons_de(&app, &f.id, &olt).unwrap()[0].clone();
+            let r = massiva_de(&app, &f.id, &olt, pon.rack, pon.subrack, pon.slot, pon.porta, Some(5)).unwrap();
+            assert_eq!(r.janela_min, 5);
+            assert_eq!(r.com_hora + r.sem_hora, pon.onus as usize, "toda ONU da PON entra na conta");
+            if f.perfil == "nokia-7360" {
+                assert_eq!(r.com_hora, 0, "coleta real não traz hora de queda");
+                assert!(r.clusters.is_empty());
+            } else {
+                assert!(r.maior_cluster >= 1, "{}: esperava ao menos 1 queda agrupada", f.perfil);
+                com_queda += 1;
+            }
+        }
+        assert_eq!(com_queda, 2, "MA5800 e MA5600T têm hora de queda nas fixtures");
+    }
+
     #[test]
     fn detalhe_da_olt_traz_o_que_a_lista_nao_traz() {
         let app = app();

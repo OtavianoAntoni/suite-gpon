@@ -189,17 +189,23 @@ mod tests {
     }
 
     /// O caso de uso âncora, de ponta a ponta: lista da PON → clusters de queda.
+    ///
+    /// As fixtures que trazem `queda=` (MA5800/MA5600T) agrupam; a do piloto A (`nokia-7360`) veio
+    /// da coleta real de 23/12, onde o NE não informa hora de queda — nela `com_hora == 0`. A
+    /// mesma prova, com o detalhe por perfil, roda em `cargo test -p gpon-app`.
     #[test]
     fn massiva_agrupa_as_quedas_da_pon_do_perfil() {
         let app = app_teste();
-        let fonte = ne::fontes_de(&app)[0].id.clone();
-        let olt = ne::olts_de(&app, &fonte).unwrap()[0].id.clone();
-        let pon = ne::pons_de(&app, &fonte, &olt).unwrap()[0].clone();
-
-        let r = ne::massiva_de(&app, &fonte, &olt, pon.rack, pon.subrack, pon.slot, pon.porta, Some(5)).unwrap();
-        assert_eq!(r.janela_min, 5);
-        assert_eq!(r.com_hora + r.sem_hora, pon.onus as usize, "toda ONU da PON entra na conta");
-        assert!(r.maior_cluster >= 1);
+        for f in ne::fontes_de(&app) {
+            let olt = ne::olts_de(&app, &f.id).unwrap()[0].id.clone();
+            let pon = ne::pons_de(&app, &f.id, &olt).unwrap()[0].clone();
+            let r = ne::massiva_de(&app, &f.id, &olt, pon.rack, pon.subrack, pon.slot, pon.porta, Some(5)).unwrap();
+            assert_eq!(r.janela_min, 5);
+            assert_eq!(r.com_hora + r.sem_hora, pon.onus as usize, "toda ONU da PON entra na conta");
+            if f.perfil != "nokia-7360" {
+                assert!(r.maior_cluster >= 1, "{}: esperava queda agrupada", f.perfil);
+            }
+        }
     }
 
     fn app_com_onu() -> (Aplicacao, String, String, String, String, u8, u8, u8, u8) {
