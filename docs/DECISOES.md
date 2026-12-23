@@ -287,7 +287,7 @@ fonte fica para depois). Os outros NEs (B/C/D) só depois. Spec curta: `docs/V1-
 | Onde | O que |
 |---|---|
 | `crates/app/` (novo) | Núcleo de aplicação sem Tauri: `ne` (fontes, DTOs, `*_de`), `ao_vivo` (cadastro/sessões), `guarda` (trava de escrita). Veio de `src-tauri/src/{ne,guarda}.rs` — agora `cargo test -p gpon-app` roda local, sem MSVC |
-| `crates/tl1/src/sessao.rs` | `TelnetTl1`: telnet 1023, login usuário/senha, resposta `N` ao prompt T/N, `ACT-USER`, R1 em `recusar_varredura` |
+| `crates/tl1/src/sessao.rs` | `TelnetTl1`: telnet 1023, login usuário/senha, **`T`** ao prompt T/N (a linha abaixo, "Medido ao vivo", corrige o `N` desta célula), `ACT-USER`, R1 em `recusar_varredura` |
 | `crates/tl1/src/transport.rs` | `Tl1Transport`: `get_onu` (RTRV-ONT) e `list_alarms` (RTRV-ALM-ALL) na sessão viva |
 | `crates/nokia-cli/src/adaptador.rs` | `AdaptadorA`: CLI (telnet 23) para listar; TL1 (1023) para `get_onu`/`list_alarms`; resto `NaoSuportado` |
 | `crates/nokia-cli/src/transport.rs` | `ListPonPorts` (tabela de slots × 16 PON), `ListOlts` (NE cadastrado), `ListOnus` com `rack/subrack` do `PonRef`, `connect_timeout` de 8 s |

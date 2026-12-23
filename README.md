@@ -162,8 +162,10 @@ falha** e nada é empacotado. O mesmo gate está em `scripts/verificar.sh` para 
 ## Por que os crates de domínio e transporte não têm dependências
 
 É proposital: `cargo test` roda **offline** e sem hardware, e o núcleo não conhece transporte, banco
-nem Tauri. As dependências de rede (tokio, russh, snmp) entram atrás do trait `Transport` na Fase 2,
-quando existir OLT de laboratório para exercitar — o contrato e os testes não mudam.
+nem Tauri. A camada de rede real (telnet/SSH/SNMP) entra atrás do trait `Transport` — já está
+implementada no `gpon-nokia-cli` (telnet 23/1023) e no `gpon-tl1`; o que segue sem dependência é o
+contrato (`gpon-domain`, `gpon-transport`) e o núcleo de aplicação (`gpon-app`), e é por isso que
+`cargo test` desses crates continua rodando sem hardware.
 
 ## A tela que resolve o trabalho chato
 
