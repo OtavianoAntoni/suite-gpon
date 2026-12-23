@@ -485,14 +485,10 @@ fn relatar_atributos(corpo: &[u8], filtro: Option<&str>) -> Resultado<()> {
 
 fn relatar_nes(corpo: &[u8], filtro: Option<&str>) -> Resultado<()> {
     let lista = ne::nomes(corpo)?;
-    let numero = filtro.and_then(|f| f.parse::<i64>().ok());
     let linhas: Vec<String> = lista
         .itens
         .iter()
-        .filter(|(id, nome)| match numero {
-            Some(n) => *id == n,
-            None => casa(filtro, nome),
-        })
+        .filter(|(id, nome)| ne::casa(filtro, *id, nome))
         .map(|(id, nome)| format!("{id} → {nome}"))
         .collect();
     imprimir_linhas(lista.itens.len(), &linhas, "NE(s)");

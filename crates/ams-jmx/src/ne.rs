@@ -1,22 +1,27 @@
-//! `elementNr` do `MObjectId` → nome do NE, **hipótese ainda não provada**.
+//! Lista de NEs do AMS: `neId` → nome.
 //!
-//! `neNameQueryService.getNeNamesCache()` existe no `MBeanInfo` medido (sem argumentos, devolve
-//! `NeNameCache`; o mesmo serviço tem `updateNameCacheNeCreated(papId, neId, neName)`). Não foi
-//! medido: (a) se esse `neId` é o `elementNr`; (b) o formato de `NeNameCache`; (c) o tamanho da
-//! resposta, que traz o nome de todos os NEs.
+//! `neNameQueryService.getNeNamesCache()` (sem argumentos) devolve o nome de todos os NEs numa só
+//! resposta. Layout medido ao vivo em 23/12/2026:
 //!
-//! Por isso a leitura é genérica: procura um par `número → texto` entre os dados próprios de
-//! qualquer mapa serializado e só responde se houver um único nome.
+//! ```text
+//! com.alcatel.axs.app.queries.NeNameCache
+//!   m_cache: java.util.TreeMap<Long papId,
+//!              java.util.LinkedHashMap<Long neId, String neName>>
+//! ```
+//!
+//! A chave interna é o `neId` do inventário, que **não** é o `elementNr` do `MObjectId`.
 
 use std::collections::BTreeSet;
 
 use crate::decodificar::decodificar;
-use crate::grafo::{Item, Objeto, Primitivo, Valor};
+use crate::grafo::{Primitivo, Valor};
 use crate::modelo::Lista;
 use crate::Resultado;
 
 pub const OBJETO: &str = "application.queries:service=neNameQueryService";
 pub const OPERACAO: &str = "getNeNamesCache";
+pub const CLASSE_CACHE: &str = "com.alcatel.axs.app.queries.NeNameCache";
+const CAMPO_CACHE: &str = "m_cache";
 
 fn numero(v: Valor) -> Option<i64> {
     match v {
@@ -26,7 +31,9 @@ fn numero(v: Valor) -> Option<i64> {
     }
 }
 
-/// Nome do NE de id `element_nr` na resposta de [`OPERACAO`]. `None`: ausente ou ambíguo.
+/// Nome do NE cujo `neId` é igual a `element_nr`. `None`: ausente ou ambíguo.
+///
+/// Só vale quando os dois números coincidem, o que não é garantido (ver o topo do módulo).
 pub fn ne_do_element_nr(corpo: &[u8], element_nr: u32) -> Resultado<Option<String>> {
     let mut achados = nomes(corpo)?
         .itens
@@ -40,26 +47,20 @@ pub fn ne_do_element_nr(corpo: &[u8], element_nr: u32) -> Resultado<Option<Strin
     })
 }
 
-/// Todos os pares `(número, nome)` da resposta de [`OPERACAO`], por número.
+/// Todos os pares `(neId, nome)` da resposta de [`OPERACAO`], de todos os PAPs, por `neId`.
+///
+/// Resposta de outro formato dá lista vazia e a árvore do que veio.
 pub fn nomes(corpo: &[u8]) -> Resultado<Lista<(i64, String)>> {
     let (g, raiz) = decodificar(corpo)?;
     let mut pares = BTreeSet::new();
-    for i in g.alcancaveis(raiz) {
-        let Objeto::Instancia { partes, .. } = &g.objetos[i] else {
-            continue;
-        };
-        for parte in partes {
-            // `HashMap`, `TreeMap` e afins gravam chave e valor alternados depois dos campos.
-            let objetos: Vec<Valor> = parte
-                .proprios
-                .iter()
-                .filter_map(|item| match item {
-                    Item::Objeto(v) => Some(*v),
-                    Item::Bloco(_) => None,
-                })
-                .collect();
-            for par in objetos.chunks_exact(2) {
-                if let (Some(id), Some(nome)) = (numero(par[0]), g.como_texto(par[1])) {
+    let cache = (g.nome_da_classe(raiz) == Some(CLASSE_CACHE))
+        .then(|| g.campo(raiz, CAMPO_CACHE))
+        .flatten();
+    if let Some(cache) = cache {
+        // Em mapa, `elementos` devolve chave e valor alternados.
+        for pap in g.elementos(cache).chunks_exact(2) {
+            for ne in g.elementos(pap[1]).chunks_exact(2) {
+                if let (Some(id), Some(nome)) = (numero(ne[0]), g.como_texto(ne[1])) {
                     pares.insert((id, nome.to_owned()));
                 }
             }
@@ -70,48 +71,158 @@ pub fn nomes(corpo: &[u8]) -> Resultado<Lista<(i64, String)>> {
     Ok(Lista { itens, arvore })
 }
 
+/// Filtro do `--nes`: sem filtro tudo casa; número é o `neId` exato; texto é trecho do nome, sem
+/// diferenciar maiúsculas.
+pub fn casa(filtro: Option<&str>, id: i64, nome: &str) -> bool {
+    let Some(filtro) = filtro else { return true };
+    match filtro.parse::<i64>() {
+        Ok(n) => id == n,
+        Err(_) => nome.to_lowercase().contains(&filtro.to_lowercase()),
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use std::rc::Rc;
 
     use super::*;
-    use crate::grafo::{Classe, DescritorClasse, Grafo, Parte};
+    use crate::grafo::{Campo, Classe, DescritorClasse, Grafo, Item, Objeto, Parte};
     use crate::river::{Codificador, VERSAO};
 
-    /// `java.util.HashMap<Long, String>` no layout do `writeObject` do JDK (sem os campos).
-    fn mapa(pares: &[(i64, &str)]) -> Vec<u8> {
-        let mut g = Grafo::default();
-        let mut proprios = vec![Item::Bloco(vec![0, 0, 0, 16, 0, 0, 0, pares.len() as u8])];
-        for &(id, nome) in pares {
-            proprios.push(Item::Objeto(Valor::Caixa(Primitivo::Long(id))));
-            proprios.push(Item::Objeto(g.texto(nome)));
+    /// Classe sintética: o SUID não importa para a leitura.
+    fn classe(
+        nome: &str,
+        tem_write_object: bool,
+        campos: &[&str],
+        superclasse: Rc<Classe>,
+    ) -> Rc<Classe> {
+        let campos = campos
+            .iter()
+            .map(|c| Campo {
+                nome: (*c).into(),
+                tipo: Rc::new(Classe::Basica(0x16)),
+                nao_compartilhado: false,
+            })
+            .collect();
+        Rc::new(Classe::Serializavel(DescritorClasse {
+            nome: nome.into(),
+            suid: 1,
+            tem_write_object,
+            campos,
+            superclasse,
+        }))
+    }
+
+    fn objeto_base() -> Rc<Classe> {
+        Rc::new(Classe::Basica(0x16))
+    }
+
+    /// O que o `writeObject` de um mapa grava: um bloco com o tamanho e os pares.
+    fn entradas(pares: Vec<(i64, Valor)>) -> Vec<Item> {
+        let mut itens = vec![Item::Bloco((pares.len() as u32).to_be_bytes().to_vec())];
+        for (chave, valor) in pares {
+            itens.push(Item::Objeto(Valor::Caixa(Primitivo::Long(chave))));
+            itens.push(Item::Objeto(valor));
         }
-        let classe = Rc::new(Classe::Serializavel(DescritorClasse {
-            nome: "java.util.HashMap".into(),
-            suid: 362_498_820_763_181_265,
-            tem_write_object: true,
-            campos: Vec::new(),
-            superclasse: Rc::new(Classe::Basica(0x16)),
-        }));
-        let raiz = g.inserir(Objeto::Instancia {
-            classe,
-            partes: vec![Parte {
-                campos: Vec::new(),
-                proprios,
-            }],
-        });
+        itens
+    }
+
+    fn mapa_de_nes(g: &mut Grafo, nes: &[(i64, &str)]) -> Valor {
+        let pares = nes.iter().map(|&(id, n)| (id, g.texto(n))).collect();
+        let hash = classe("java.util.HashMap", true, &[], objeto_base());
+        g.inserir(Objeto::Instancia {
+            classe: classe("java.util.LinkedHashMap", false, &[], hash),
+            partes: vec![
+                Parte {
+                    campos: Vec::new(),
+                    proprios: entradas(pares),
+                },
+                Parte {
+                    campos: Vec::new(),
+                    proprios: Vec::new(),
+                },
+            ],
+        })
+    }
+
+    fn codificar(g: &Grafo, raiz: Valor) -> Vec<u8> {
         let mut c = Codificador::default();
         c.saida.push(VERSAO);
-        c.objeto(&g, raiz).unwrap();
+        c.objeto(g, raiz).unwrap();
         c.saida
+    }
+
+    /// `NeNameCache` no layout medido, com um mapa interno por PAP.
+    fn cache(paps: &[(i64, &[(i64, &str)])]) -> Vec<u8> {
+        let mut g = Grafo::default();
+        let por_pap = paps
+            .iter()
+            .map(|&(pap, nes)| (pap, mapa_de_nes(&mut g, nes)))
+            .collect();
+        let arvore = g.inserir(Objeto::Instancia {
+            classe: classe("java.util.TreeMap", true, &["comparator"], objeto_base()),
+            partes: vec![Parte {
+                campos: vec![Valor::Nulo],
+                proprios: entradas(por_pap),
+            }],
+        });
+        let raiz = g.inserir(Objeto::Instancia {
+            classe: classe(CLASSE_CACHE, false, &[CAMPO_CACHE], objeto_base()),
+            partes: vec![Parte {
+                campos: vec![arvore],
+                proprios: Vec::new(),
+            }],
+        });
+        codificar(&g, raiz)
+    }
+
+    #[test]
+    fn junta_os_nes_de_todos_os_paps_por_id() {
+        let corpo = cache(&[
+            (6, &[(30, "OLT-C"), (2, "OLT-B")]),
+            (14, &[(10, "OLT-A")]),
+        ]);
+        let lista = nomes(&corpo).unwrap();
+        let esperado = [(2, "OLT-B"), (10, "OLT-A"), (30, "OLT-C")];
+        assert_eq!(
+            lista.itens,
+            esperado.map(|(id, n)| (id, n.to_string())).to_vec()
+        );
+        assert!(lista.arvore.is_none());
+    }
+
+    #[test]
+    fn id_de_pap_nao_vira_ne() {
+        let corpo = cache(&[(6, &[])]);
+        let lista = nomes(&corpo).unwrap();
+        assert!(lista.itens.is_empty());
+        assert!(lista.arvore.is_some());
+    }
+
+    #[test]
+    fn outro_formato_nao_e_adivinhado() {
+        let mut g = Grafo::default();
+        let mapa = mapa_de_nes(&mut g, &[(1, "OLT-A")]);
+        let lista = nomes(&codificar(&g, mapa)).unwrap();
+        assert!(lista.itens.is_empty());
+        assert!(lista.arvore.unwrap().contains("java.util.LinkedHashMap"));
     }
 
     #[test]
     fn acha_o_nome_pela_chave() {
-        let corpo = mapa(&[(1, "OLT-A"), (2, "OLT-B")]);
+        let corpo = cache(&[(6, &[(1, "OLT-A"), (2, "OLT-B")])]);
         assert_eq!(ne_do_element_nr(&corpo, 2).unwrap().as_deref(), Some("OLT-B"));
         assert_eq!(ne_do_element_nr(&corpo, 3).unwrap(), None);
-        let ambiguo = mapa(&[(1, "OLT-A"), (1, "OLT-B")]);
+        let ambiguo = cache(&[(6, &[(1, "OLT-A")]), (14, &[(1, "OLT-B")])]);
         assert_eq!(ne_do_element_nr(&ambiguo, 1).unwrap(), None);
+    }
+
+    #[test]
+    fn filtro_por_numero_exato_ou_trecho_do_nome() {
+        assert!(casa(None, 1, "OLT-A"));
+        assert!(casa(Some("1"), 1, "OLT-A"));
+        assert!(!casa(Some("1"), 10, "OLT-1"));
+        assert!(casa(Some("olt-a"), 1, "OLT-A"));
+        assert!(!casa(Some("olt-b"), 1, "OLT-A"));
     }
 }

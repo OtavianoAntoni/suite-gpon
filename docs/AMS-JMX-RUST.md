@@ -25,6 +25,8 @@ Medições do servidor em `docs/AMS-REMOTING-9999.md`; evidência local em
   `--op equal|like|contains|begin_with` (amplo exige `AMS_AUTORIZA_AMPLO=1`, R1); `--gui`
   (`QueryService.findCustomers(List, Collection)`, 2º arg = coleção de `MObjectId`);
   `--ler <dump>` decodifica offline sem conectar; `--ne <elementNr>` é hipótese não provada.
+- **`--nes` (23/12/2026):** provado ao vivo, `neId` → nome de todos os NEs (seção própria abaixo);
+  73 testes (70 lib + 3 sonda).
 - **Marco 4 (23/12/2026):** argumentos em Rust puro (sem molde), `ont`+`ng2Ont`, `--alias`/`--nome`
   (com `AMS_AUTORIZA_AMPLO=1`), `--ler-alias <dump>`.
 - **Testes:** 52 (51 lib + 1 sonda); `oraculo_do_cliente` compara o `invoke` do Rust **byte a byte** com o do
@@ -108,11 +110,32 @@ atributos no modelo do AMS ainda não foram achados**; a sonda passa a listá-lo
 |---|---|---|
 | `--tipos-ont [--filtro t]` | `getObjectTypesByNeModel("iSAM","6.2")` | Rust puro, não medido |
 | `--atributos-ont [--tipo s] [--filtro desc]` | `getAttributesByObjectType` | Rust puro, não medido |
-| `--nes [número\|trecho]` | `getNeNamesCache()`, número → nome | formato não medido |
+| `--nes [neId\|trecho]` | `getNeNamesCache()`, `neId` → nome | **medido ao vivo** (ver abaixo) |
 | `--desc <texto> --atributo <nome> [--ne <neId>]` | `queryData(BidmQueryArgument)` | precisa do molde |
 
 `--idm` troca `smaCustomGroupQueryPlugin` por `basicIdmQueryService` (mesmas operações). O primeiro
 é um plugin de SMA: se não listar/achar atributo do modelo, o segundo é o caminho.
+
+### `--nes` medido (23/12/2026)
+
+`getNeNamesCache()`: `SUCESSO`, resposta de cerca de 1,5 kB, com todos os NEs de uma vez.
+
+```text
+com.alcatel.axs.app.queries.NeNameCache
+  m_cache: java.util.TreeMap<Long papId,
+             java.util.LinkedHashMap<Long neId, String neName>>
+```
+
+A lista do Rust confere par a par (`neId`, nome) com o `toString()` lido pelo PoC Java. Pegadinhas:
+
+- São dois níveis de mapa: a chave de fora é o **PAP**, não o NE. `ne.rs` só lê esse layout; outra
+  classe na raiz dá lista vazia e a árvore da resposta.
+- `neId` ≠ `elementNr`: nenhum NE da lista tem `neId` 149, o `elementNr` da ONT de teste (cujo
+  `neId` é 81). `--ne <elementNr>` compara com o `neId`, então **só acerta quando os dois
+  coincidem** — use `--nes <neId>`.
+- O filtro é local (número = `neId` exato; texto = trecho do nome): a chamada sempre traz tudo.
+- O corpo gravado com `AMS_DUMP` tem os nomes reais dos NEs: fica fora do repositório.
+  `--ler-nes <dump>` decodifica sem conectar (sem filtro).
 
 ### Molde do `queryData`
 

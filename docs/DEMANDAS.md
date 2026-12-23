@@ -133,9 +133,12 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
 - **VLAN:** SMA não tem VLAN de serviço da ONT (os `*Vlan*` são MAC/FDB); há objetos
   `gponL2VlanPortAssoc`/`l2VlanPortAssoc` e templates `iSAM.6.2.vlan`; hipótese a testar:
   `--alias <vlan> --ne <N> --tipo gponL2VlanPortAssoc`. Não confirmado.
+- **lista de NEs — 23/12/2026 (fechado):** `neNameQueryService.getNeNamesCache()` medido ao vivo pelo
+  Rust (`--nes [neId|trecho]`): `NeNameCache.m_cache` = mapa por PAP → mapa `neId` → nome; confere
+  par a par com o PoC Java. 73 testes.
 - **aberto:** aposentar o molde (argumentos em Rust puro); furo: molde só consulta `service=ont`
-  (ONTs em `ng2Ont` não seriam achadas); `--ne` (elementNr→NE) só hipótese; `LIKE`/`CONTAINS`
-  não medidos ao vivo;
+  (ONTs em `ng2Ont` não seriam achadas); `elementNr` → `neId` segue sem mapeamento (`--ne` compara o
+  `elementNr` com o `neId` e só acerta se coincidirem); `LIKE`/`CONTAINS` não medidos ao vivo;
 - **antigo (resolvido no marco 2):** ler o river e desserializar a resposta (`SmaGroupVO`), codificar argumentos de
   `findCustomers` (`MObjectType`, `CustomerCriteria`, `CustomerOperator`), mensagens em vários quadros.
 
