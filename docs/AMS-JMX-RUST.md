@@ -25,7 +25,9 @@ Medições do servidor em `docs/AMS-REMOTING-9999.md`; evidência local em
   `--op equal|like|contains|begin_with` (amplo exige `AMS_AUTORIZA_AMPLO=1`, R1); `--gui`
   (`QueryService.findCustomers(List, Collection)`, 2º arg = coleção de `MObjectId`);
   `--ler <dump>` decodifica offline sem conectar; `--ne <elementNr>` é hipótese não provada.
-- **Testes:** 43 (42 lib + 1 sonda); `oraculo_do_cliente` compara o `invoke` do Rust **byte a byte** com o do
+- **Marco 4 (23/12/2026):** argumentos em Rust puro (sem molde), `ont`+`ng2Ont`, `--alias`/`--nome`
+  (com `AMS_AUTORIZA_AMPLO=1`), `--ler-alias <dump>`.
+- **Testes:** 52 (51 lib + 1 sonda); `oraculo_do_cliente` compara o `invoke` do Rust **byte a byte** com o do
   cliente Java; `golden_do_servidor` decodifica a resposta real.
 - **Sonda:** `cargo run -p ams-jmx --bin ams-probe [--find <serial>]`; ambiente `AMS_HOST`, `AMS_USER`,
   `AMS_PASS`, opcional `AMS_PORT`, `AMS_CERT_SHA256`, `AMS_MOLDE`, `AMS_DUMP`, `AMS_SEM_LOGIN`.

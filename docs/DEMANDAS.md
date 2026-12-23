@@ -120,6 +120,14 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
 - **marco 3 (23/12/2026):** `moid` canônico (`/elementNr=149/…/ontNr=122`), N resultados/atributos,
   `--op like|contains|begin_with` (amplo só com `AMS_AUTORIZA_AMPLO=1`), `--gui` com
   `QueryService.findCustomers(List, Collection)`, `--ler <dump>` offline; 43 testes.
+- **marco 4 (23/12/2026):** argumentos montados **em Rust puro** (sem molde); `findCustomers` consulta
+  `service=ont` **e** `service=ng2Ont`; ao vivo: `SUCESSO`, mesmo `moid` (`/elementNr=149/…/ontNr=122`).
+  `--alias <texto> --ne <N>` chama `QueryService.findObjectsByType`, mas o servidor devolve
+  `MBeanException` (`NullPointerException` em `NeListMOUtil` via `QueryServiceImpl`) com
+  `ne=/elementNr=149` — **caminho em aberto**. `--ler-alias <dump>` decodifica offline. 51 testes.
+- **VLAN:** SMA não tem VLAN de serviço da ONT (os `*Vlan*` são MAC/FDB); há objetos
+  `gponL2VlanPortAssoc`/`l2VlanPortAssoc` e templates `iSAM.6.2.vlan`; hipótese a testar:
+  `--alias <vlan> --ne <N> --tipo gponL2VlanPortAssoc`. Não confirmado.
 - **aberto:** aposentar o molde (argumentos em Rust puro); furo: molde só consulta `service=ont`
   (ONTs em `ng2Ont` não seriam achadas); `--ne` (elementNr→NE) só hipótese; `LIKE`/`CONTAINS`
   não medidos ao vivo;
