@@ -206,22 +206,64 @@ impl Grafo {
         }
     }
 
-    /// Todos os textos alcançáveis a partir de `raiz` (ciclos visitados uma vez).
-    pub fn textos_alcancaveis(&self, raiz: Valor) -> Vec<&str> {
+    /// Índices dos objetos alcançáveis a partir de `raiz`, na ordem do fio (ciclos visitados uma
+    /// vez).
+    pub fn alcancaveis(&self, raiz: Valor) -> Vec<usize> {
         let mut vistos = HashSet::new();
         let mut pilha = vec![raiz];
-        let mut textos = Vec::new();
+        let mut indices = Vec::new();
         while let Some(v) = pilha.pop() {
             let Valor::Ref(i) = v else { continue };
             if i >= self.objetos.len() || !vistos.insert(i) {
                 continue;
             }
-            if let Objeto::Texto(t) = &self.objetos[i] {
-                textos.push(t.as_str());
-            }
+            indices.push(i);
             pilha.extend(self.filhos(i).into_iter().rev());
         }
-        textos
+        indices
+    }
+
+    /// Todos os textos alcançáveis a partir de `raiz`.
+    pub fn textos_alcancaveis(&self, raiz: Valor) -> Vec<&str> {
+        self.alcancaveis(raiz)
+            .into_iter()
+            .filter_map(|i| self.como_texto(Valor::Ref(i)))
+            .collect()
+    }
+
+    /// Traz os objetos de `outro` para esta arena e devolve `raiz` já renumerada. Serve para pôr
+    /// no mesmo fluxo argumentos lidos de moldes diferentes.
+    pub fn anexar(&mut self, outro: Grafo, raiz: Valor) -> Valor {
+        let base = self.objetos.len();
+        let mover = |v: &mut Valor| {
+            if let Valor::Ref(i) = v {
+                *i += base;
+            }
+        };
+        for mut objeto in outro.objetos {
+            match &mut objeto {
+                Objeto::Instancia { partes, .. } => {
+                    for parte in partes {
+                        parte.campos.iter_mut().for_each(mover);
+                        for item in &mut parte.proprios {
+                            if let Item::Objeto(v) = item {
+                                mover(v);
+                            }
+                        }
+                    }
+                }
+                Objeto::Colecao { itens, .. }
+                | Objeto::Involucro { itens, .. }
+                | Objeto::Matriz { itens, .. } => itens.iter_mut().for_each(mover),
+                Objeto::Texto(_)
+                | Objeto::Enumeracao { .. }
+                | Objeto::MatrizPrimitiva { .. } => {}
+            }
+            self.objetos.push(objeto);
+        }
+        let mut raiz = raiz;
+        mover(&mut raiz);
+        raiz
     }
 
     /// Árvore legível, para diagnosticar uma resposta de formato ainda não mapeado.

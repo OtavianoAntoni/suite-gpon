@@ -1,67 +1,167 @@
-//! Uma tentativa: conecta no AMS, autentica e executa uma leitura do `SmaService`:
-//! `getSmaGroups` (sem argumentos) ou `findCustomers` com `--find <serial>`.
+//! Uma tentativa: conecta no AMS, autentica e executa uma leitura.
+//!
+//! ```text
+//! ams-probe                                    getSmaGroups
+//! ams-probe --find <serial>                    SmaService.findCustomers (EQUAL)
+//! ams-probe --find --op like <valor>           operador amplo: custo desconhecido (R1)
+//! ams-probe --find <serial> --gui              QueryService.findCustomers (caminho da GUI)
+//! ams-probe --ne <elementNr>                   neNameQueryService.getNeNamesCache
+//! ams-probe --ler <arquivo>                    decodifica um AMS_DUMP de --find, sem conectar
+//! ```
 //!
 //! Ambiente (nunca argv): `AMS_HOST`, `AMS_USER`, `AMS_PASS`; opcionais `AMS_PORT` (9999),
 //! `AMS_CERT_SHA256` (fixa o certificado), `AMS_SEM_LOGIN=1` (para antes de enviar credencial) e
-//! `AMS_DUMP=<arquivo>`. `--find` exige `AMS_MOLDE=<arquivo>` gerado pelo `OraculoRiver`.
-//! Saída: 0 ok · 1 falha · 2 ambiente incompleto · 3 credencial recusada (NÃO repetir).
+//! `AMS_DUMP=<arquivo>`. `--find` exige `AMS_MOLDE=<arquivo>` gerado pelo `OraculoRiver`;
+//! `--gui` aceita `AMS_MOLDE_IDS=<moid-lista.bin>`; operador diferente de `equal` exige
+//! `AMS_AUTORIZA_AMPLO=1`, que só se põe com autorização do dono.
+//! Saída: 0 ok · 1 falha · 2 uso ou ambiente incompleto · 3 credencial recusada (NÃO repetir).
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ams_jmx::{busca, hexdump, jmx, sessao, sma, tls, Erro, Resultado};
+use ams_jmx::busca::{Alvo, Operador};
+use ams_jmx::{busca, hexdump, jmx, ne, sessao, sma, tls, Erro, Resultado};
 
 const OBJETO: &str = "application.sma:service=SmaService";
 const OPERACAO: &str = "getSmaGroups";
+const USO: &str = "uso: ams-probe [--find [--op equal|like|contains|begin_with] <serial> [--gui] \
+                   | --ne <elementNr> | --ler <arquivo>]";
+
+#[derive(Debug, PartialEq)]
+enum Comando<'a> {
+    Grupos,
+    Find {
+        serial: &'a str,
+        operador: Operador,
+        gui: bool,
+    },
+    Ne(u32),
+    Ler(&'a str),
+}
+
+fn interpretar(args: &[String]) -> Option<Comando<'_>> {
+    match args {
+        [] => Some(Comando::Grupos),
+        [opcao, arquivo] if opcao == "--ler" => Some(Comando::Ler(arquivo)),
+        [opcao, numero] if opcao == "--ne" => numero.parse().ok().map(Comando::Ne),
+        [opcao, resto @ ..] if opcao == "--find" => interpretar_find(resto),
+        _ => None,
+    }
+}
+
+fn interpretar_find(resto: &[String]) -> Option<Comando<'_>> {
+    let mut serial = None;
+    let mut operador = Operador::Igual;
+    let mut gui = false;
+    let mut args = resto.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--gui" => gui = true,
+            "--op" => operador = Operador::de_nome(args.next()?)?,
+            valor if !valor.starts_with("--") && serial.is_none() => serial = Some(valor),
+            _ => return None,
+        }
+    }
+    Some(Comando::Find {
+        serial: serial?,
+        operador,
+        gui,
+    })
+}
+
+/// Como interpretar a resposta.
+enum Leitura {
+    Grupos,
+    Clientes,
+    Ne(u32),
+}
 
 /// O que pedir ao AMS, montado e validado antes de abrir a conexão.
 struct Pedido {
     operacao: &'static str,
+    leitura: Leitura,
     mensagem: Vec<u8>,
 }
 
-fn montar_pedido(serial: Option<&str>) -> Resultado<Pedido> {
-    let Some(serial) = serial else {
-        return Ok(Pedido {
-            operacao: OPERACAO,
-            mensagem: jmx::invocar_sem_argumentos(sessao::CORRELACAO_INVOKE, OBJETO, OPERACAO)?,
-        });
-    };
+fn sem_argumentos(objeto: &str, operacao: &'static str, leitura: Leitura) -> Resultado<Pedido> {
+    Ok(Pedido {
+        operacao,
+        leitura,
+        mensagem: jmx::invocar_sem_argumentos(sessao::CORRELACAO_INVOKE, objeto, operacao)?,
+    })
+}
+
+fn pedido_find(serial: &str, operador: Operador, gui: bool) -> Resultado<Pedido> {
+    if operador.custo_desconhecido() && ambiente("AMS_AUTORIZA_AMPLO").is_none() {
+        return Err(Erro::Protocolo(format!(
+            "{} tem custo desconhecido no servidor (R1): exige autorização do dono \
+             (AMS_AUTORIZA_AMPLO=1)",
+            operador.constante()
+        )));
+    }
     let caminho = ambiente("AMS_MOLDE")
         .ok_or_else(|| Erro::Protocolo("--find exige AMS_MOLDE".into()))?;
     let molde = std::fs::read(caminho)?;
-    let mensagem = busca::mensagem_find(&molde, serial, sessao::CORRELACAO_INVOKE)?;
+    let ids = match ambiente("AMS_MOLDE_IDS") {
+        Some(caminho) if gui => Some(std::fs::read(caminho)?),
+        _ => None,
+    };
+    let alvo = if gui {
+        Alvo::Gui { ids: ids.as_deref() }
+    } else {
+        Alvo::Sma
+    };
+    let mensagem = busca::mensagem(&molde, serial, operador, alvo, sessao::CORRELACAO_INVOKE)?;
     for (classe, suid) in busca::quadro_suid(&molde)? {
         println!("molde: {classe} suid={suid}");
     }
     Ok(Pedido {
         operacao: busca::OPERACAO,
+        leitura: Leitura::Clientes,
         mensagem,
     })
 }
 
-/// Mostra o que veio na resposta, conforme a operação.
-fn relatar(operacao: &str, resposta: &jmx::Resposta) -> Resultado<()> {
+fn relatar_clientes(corpo: &[u8]) -> Resultado<()> {
+    let achados = busca::achados(corpo)?;
+    println!("{} resultado(s)", achados.itens.len());
+    for (n, item) in achados.itens.iter().enumerate() {
+        println!(
+            "#{} serial={}",
+            n + 1,
+            item.serial.as_deref().unwrap_or("?")
+        );
+        match &item.moid {
+            Some(m) => println!("   moid={} elementNr={}", m.texto, m.element_nr),
+            None => println!("   moid=? (formato não reconhecido)"),
+        }
+        for a in &item.atributos {
+            println!("   {}={}", a.nome, a.valor);
+        }
+    }
+    if let Some(arvore) = &achados.sem_id {
+        println!("estrutura do primeiro item sem id:\n{arvore}");
+    }
+    Ok(())
+}
+
+/// Mostra o que veio na resposta, conforme o que foi pedido.
+fn relatar(leitura: &Leitura, resposta: &jmx::Resposta) -> Resultado<()> {
     if !resposta.sucesso {
         println!("exceção: {}", busca::descrever_excecao(&resposta.corpo)?);
-    } else if operacao == busca::OPERACAO {
-        let achados = busca::achados(&resposta.corpo)?;
-        println!("{} resultado(s)", achados.ids.len());
-        for ids in &achados.ids {
-            for id in ids {
-                println!("MObjectId {id}");
+        return Ok(());
+    }
+    match *leitura {
+        Leitura::Clientes => relatar_clientes(&resposta.corpo)?,
+        Leitura::Ne(element_nr) => match ne::ne_do_element_nr(&resposta.corpo, element_nr)? {
+            Some(nome) => println!("elementNr={element_nr} NE={nome}"),
+            None => println!("elementNr={element_nr}: não achado (use AMS_DUMP e mapeie)"),
+        },
+        Leitura::Grupos => {
+            for g in sma::grupos(&resposta.corpo)? {
+                println!("grupo {} {} ({} atributos)", g.id, g.nome, g.atributos.len());
             }
-        }
-        if achados.ids.iter().any(Vec::is_empty) {
-            println!(
-                "id não reconhecido; estrutura do primeiro item:\n{}",
-                achados.primeiro
-            );
-        }
-    } else {
-        for g in sma::grupos(&resposta.corpo)? {
-            println!("grupo {} {} ({} atributos)", g.id, g.nome, g.atributos.len());
         }
     }
     Ok(())
@@ -142,7 +242,7 @@ fn executar(
         std::fs::write(&caminho, &resposta.corpo).map_err(Erro::Io)?;
         println!("corpo cru salvo em {caminho} ({} bytes)", resposta.corpo.len());
     }
-    if let Err(e) = relatar(pedido.operacao, &resposta) {
+    if let Err(e) = relatar(&pedido.leitura, &resposta) {
         println!("não decodificado: {e}");
         print!("{}", hexdump(&resposta.corpo, 256));
         return Ok(false);
@@ -152,16 +252,33 @@ fn executar(
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let serial = match args.as_slice() {
-        [] => None,
-        [opcao, serial] if opcao == "--find" => Some(serial.as_str()),
-        _ => {
-            println!("uso: ams-probe [--find <serial>]");
-            return ExitCode::from(2);
-        }
+    let Some(comando) = interpretar(&args) else {
+        println!("{USO}");
+        return ExitCode::from(2);
     };
     // Tudo que dá para recusar localmente é recusado antes de gastar um login.
-    let pedido = match montar_pedido(serial) {
+    let pedido = match comando {
+        Comando::Grupos => sem_argumentos(OBJETO, OPERACAO, Leitura::Grupos),
+        Comando::Find {
+            serial,
+            operador,
+            gui,
+        } => pedido_find(serial, operador, gui),
+        Comando::Ne(n) => sem_argumentos(ne::OBJETO, ne::OPERACAO, Leitura::Ne(n)),
+        Comando::Ler(arquivo) => {
+            let lido = std::fs::read(arquivo)
+                .map_err(Erro::Io)
+                .and_then(|corpo| relatar_clientes(&corpo));
+            return match lido {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    println!("FALHOU {e}");
+                    ExitCode::from(1)
+                }
+            };
+        }
+    };
+    let pedido = match pedido {
         Ok(p) => p,
         Err(e) => {
             println!("FALHOU {e}");
@@ -190,6 +307,41 @@ fn main() -> ExitCode {
         Err(e) => {
             println!("FALHOU {e}");
             ExitCode::from(if matches!(e, Erro::Recusado(_)) { 3 } else { 1 })
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn linha_de_comando() {
+        let find = |operador, gui| Comando::Find {
+            serial: "X",
+            operador,
+            gui,
+        };
+        let a = args(&["--find", "X"]);
+        assert_eq!(interpretar(&a), Some(find(Operador::Igual, false)));
+        let a = args(&["--find", "--op", "like", "X"]);
+        assert_eq!(interpretar(&a), Some(find(Operador::Like, false)));
+        let a = args(&["--find", "X", "--gui"]);
+        assert_eq!(interpretar(&a), Some(find(Operador::Igual, true)));
+        let a = args(&["--ne", "149"]);
+        assert_eq!(interpretar(&a), Some(Comando::Ne(149)));
+        for ruim in [
+            &["--find"][..],
+            &["--find", "X", "Y"],
+            &["--find", "--op", "nada", "X"],
+            &["--ne", "x"],
+            &["--outra"],
+        ] {
+            assert_eq!(interpretar(&args(ruim)), None, "{ruim:?}");
         }
     }
 }

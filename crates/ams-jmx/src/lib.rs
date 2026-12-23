@@ -8,6 +8,8 @@ pub mod busca;
 pub mod decodificar;
 pub mod grafo;
 pub mod jmx;
+pub mod moid;
+pub mod ne;
 pub mod remoting;
 pub mod river;
 pub mod sessao;
