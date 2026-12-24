@@ -119,6 +119,13 @@ não existe variante para óptica, histórico de registro, serviços, performanc
 18. `docs/V1-OPERACIONAL-A.md` e `README.md` têm afirmações superadas (contagem de perfis na
     tela, "rede só na Fase 2", login TL1 com `N` × `T`). Corrigir é offline e evita contradição.
 
+> **Atualização 24/12/2026 (fim do dia):** os itens **12** (`crates/nokia-cli/src/replay.rs` — replay
+> do canal CLI, `gpon-nokia-cli` 32 → 44), **13** (`p95_listagem_512.rs` — release p95 ≈ 2 ms; meta
+> 3 s), **15/16** (paleta `Ctrl+K` com as 33 operações + auditoria do selo dentro do build, testes em
+> `ui/scripts`) e **a tabela das 33** (`crates/transport/tests/cobertura_33.rs`) estão **feitos** —
+> ver `docs/DECISOES.md` 2026-12-24 (8). Fica aberto: p95 de campo, ver a paleta na janela, 2 operações
+> ainda sem classificação (`discover_ne`, `set_source_credentials`) e o item 14 (manifestos de B e C).
+
 ## 4. O que **exige rede** (autorização do dono, R1 e R2 sempre)
 
 1. Checklist das 16 operações contra OLT real — as **4 escritas nunca foram executadas**.
