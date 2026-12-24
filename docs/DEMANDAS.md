@@ -25,13 +25,20 @@ existe no app (JMX 9999) e lista *todos* os NEs do servidor, como faz com os 57 
 campo de porta já é configurável, então basta um túnel pelo bastion (`127.0.0.1:9999 → AMS:9999`)
 entregue como launcher de duplo-clique.
 
-**Alternativa (sem logon no AMS, mais obra):** **fonte bastion** — cadastro do bastion uma vez
-(endereço, porta, usuário, senha no cofre); lista de OLTs tirada do inventário do próprio bastion;
-`direct-tcpip` por OLT com CLI 23 / TL1 1023; mais dois campos de porta no cadastro ao vivo.
+**RESOLVIDO no teste (24/12, 15:42–15:52; autorizado pelo dono, read-only, em degraus):**
 
-**Aberto:** (1) logon/usuário de leitura no AMS da segunda rede; (2) medido em 1 OLT só — as outras
-111 presumem-se iguais (conferir exigiria login por OLT, R1); (3) versão/licenças desse AMS não
-medidas; (4) cada login CLI gera alarme major na própria OLT.
+- o AMS da segunda rede é Nokia 5520 (cert `CN=5520 AMS, O=Nokia`) e fala o mesmo protocolo do
+  outro (STARTTLS + SASL PLAIN na 9999);
+- **a conta de AMS do analista (a do servidor já cadastrado) autentica nele**: `getNeNamesCache`
+  devolveu **65 NEs**;
+- o caminho real do app (`ams_smoke` → `adicionar_fonte_ams` + `olts_ams_de`) lista as **65 OLTs**
+  pelo túnel pelo bastion (`127.0.0.1:19999`), em 6,4 s — **sem mudança de código**;
+- entregue launcher de duplo-clique (sobe o túnel e abre o app), local fora do repo
+  (`dev/suite-gpon-ops/`), porque contém endereço interno e credencial do bastion vem do cofre.
+
+**Aberto:** (1) o AMS conhece 65 NEs e o inventário do bastion tem 112 OLTs Nokia nessa rede — as 47
+restantes não investigadas; (2) traps lidos em 1 OLT só; (3) versão/licenças desse AMS não medidas;
+(4) cada login CLI gera alarme major na própria OLT.
 
 ---
 
