@@ -407,3 +407,30 @@ ao remover a fonte (o TL1 fecha sem `LOGOFF` até haver medição).
 **Aberto (honesto):** queda no meio de uma resposta só aparece na operação seguinte; CLI e TL1
 reconectam juntos (cada login CLI gera alarme major no AMS); operação recusada pela trava (export/massiva)
 ainda gasta a tentativa antes de recusar.
+
+---
+
+## 2026-12-24 (2) — óptica da ONU e `get_profile` ligados no adaptador A (frente 1)
+
+Do relatório de lacunas do adaptador A: os dois itens que **só dependiam de código + fixture**.
+
+| Operação | Evidência em A | Como ficou |
+|---|---|---|
+| `get_onu_optical` | **E** (medido 23/12) | `CanonicalCmd::GetOnuOptical { onu }` → `CanonicalResult::Optical(OpticaOnu)`. Um comando por ONU: `show equipment ont optics <rack>/<shelf>/<slot>/<pon>/<ont> xml`, passando pelo gate R1. XML sem `instance` (ONT offline) = `FalhaDoNe` com mensagem honesta, não número inventado. Campos do tipo = exatamente os medidos (`rx_dbm`, `tx_dbm`, `temperatura_c`, `tensao_v`, `laser_bias`, `olt_rx_dbm`), todos `Option`. |
+| `get_profile` | `P` | `CanonicalCmd::GetProfile { source, kind, nome }` → `CanonicalResult::Profile(Profile)`. **Sem comando novo**: usa o mesmo `info configure qos profiles bandwidth\|shaper flat` já medido e filtra pelo nome exato; não achou → `NaoEncontrado`. |
+| recusa acionável | — | `app::ne::motivo_nao_suportado(op)` diz por que o módulo A não atende (sem comando medido / escrita nunca executada / TL1 sem sessão / AUTHTYPE é da PON…) e aponta `docs/FASE2-MAPA.md`. `falha()` agora é usado em **todos** os caminhos de transporte do app (list_olts, pons, detalhe_olt, list_onus, export, massiva, busca, perfis, auth mode, detalhe da ONU, óptica). |
+
+- Contrato: `CanonicalResult` perdeu `Eq` (a óptica tem `f32`). Id de ONU aceita `ont-` e `ONT-`; rack/shelf vêm do
+  próprio id (1/1 no NE medido), não fixos.
+- Mock: fixtures do `nokia-7360` respondem as duas operações (só a ONT medida, `ont-1-1-1-1-5`, tem óptica);
+  `por_perfil` cobre os 3 perfis (6+58 testes).
+- Tauri: `optica_onu(fonte, onu)`, `perfil(fonte, kind, nome)`.
+
+**Prova:** `gpon-transport` 30 → **33** · `gpon-nokia-cli` 17 → **22** · `gpon-app` 40 → 42 (+10 da frente 2 = **52**)
+· `mock-ne-nokia` 6+52 → 6+**58** · `cargo check -p suite-gpon --tests` ok (com `tools/rc-preproc` no PATH).
+
+**Aberto:** a óptica **nunca** passou por telnet de verdade — não se sabe o que o NE devolve para ONT offline
+(texto em vez de XML cairia em `RespostaInvalida`, a mensagem aparece ao operador). `list_services`,
+`get_performance`, histórico de registro, tarefas, backup e `ack/clear_alarm` seguem sem comando medido: agora a
+tela diz o motivo, mas o comando só sai de documento oficial (pesquisa R2 de 24/12 achou apenas indício de
+terceiro; ver relatório).
