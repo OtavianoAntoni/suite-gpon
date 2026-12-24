@@ -37,6 +37,18 @@ pub enum Erro {
 
 pub type Resultado<T> = Result<T, Erro>;
 
+impl Erro {
+    /// O texto que veio do servidor fala de limite de sessões (e não de senha)? Só dá `true` quando
+    /// o AMS manda o texto: um `AUTH_REJECTED` sem mensagem é indistinguível de senha errada.
+    pub fn limite_de_sessoes(&self) -> bool {
+        let (Erro::Recusado(m) | Erro::Servidor(m) | Erro::Protocolo(m)) = self else {
+            return false;
+        };
+        let m = m.to_ascii_lowercase();
+        ["sessions", "session limit"].iter().any(|t| m.contains(t))
+    }
+}
+
 impl fmt::Display for Erro {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

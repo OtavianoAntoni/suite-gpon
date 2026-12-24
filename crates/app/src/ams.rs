@@ -9,14 +9,17 @@
 //! - **autentica antes de gravar**; credencial recusada não grava nada e **não se repete** (o AMS
 //!   bloqueia a conta). Senha salva que passe a ser recusada fica marcada e só um novo cadastro
 //!   (mesmo id) a destrava;
-//! - **uma sessão por AMS** por execução: abre no cadastro ou no start e é reusada. Se cair, a
-//!   próxima operação tenta reabrir **uma** vez; falhou, só volta por "reconectar";
+//! - **uma sessão por AMS** por execução: abre no cadastro ou no start e é reusada. Sem sessão,
+//!   cada operação do operador faz **uma** tentativa de login com a senha do cofre (sem laço);
+//!   recusa de senha bloqueia as próximas, recusa por limite de sessões não;
 //! - **R1:** busca de ONT só dentro de uma OLT escolhida (`neId`); não existe aqui leitura que
 //!   liste as ONTs de um NE.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
+use std::time::{Duration, Instant};
 
 use ams_jmx::cliente::{self, Cliente, NeAms};
 use ams_jmx::consulta::Achado;
@@ -30,6 +33,8 @@ use crate::ne::Aplicacao;
 pub const PORTA_AMS: u16 = cliente::PORTA;
 const ARQUIVO: &str = "fontes_ams.json";
 const ORIGEM: &str = "AMS";
+/// Quanto a saída do app espera uma chamada em curso para ainda conseguir avisar o AMS.
+const PRAZO_ENCERRAR: Duration = Duration::from_secs(3);
 
 /// O que fica em disco — **sem segredo**.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,6 +50,9 @@ pub struct ConfigAms {
     /// O AMS recusou a senha guardada: não tentar de novo.
     #[serde(default)]
     pub recusada: bool,
+    /// O que o AMS respondeu quando recusou a senha, para o diagnóstico sobreviver ao app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recusa: Option<String>,
 }
 
 impl ConfigAms {
@@ -93,6 +101,7 @@ impl FonteAmsEntrada {
             usuario: texto(&self.usuario, "usuário")?,
             certificado: None,
             recusada: false,
+            recusa: None,
         })
     }
 }
@@ -160,6 +169,8 @@ struct Situacao {
     cfg: ConfigAms,
     conectada: bool,
     motivo: Option<String>,
+    /// Removida ou substituída: quem ainda a segurar não abre outra sessão.
+    descartada: bool,
 }
 
 #[derive(Default)]
@@ -169,7 +180,7 @@ struct Conexao {
     nes: Option<Vec<NeAms>>,
     /// `elementNr` → `neId` já perguntados nesta sessão.
     agentes: HashMap<u32, Option<i64>>,
-    /// A sessão caiu e a tentativa automática de reabrir ainda não foi gasta.
+    /// A sessão caiu e ainda não houve tentativa de reabrir (só muda o texto do erro).
     caiu: bool,
 }
 
@@ -188,6 +199,7 @@ impl FonteAms {
                 cfg,
                 conectada,
                 motivo: None,
+                descartada: false,
             }),
             conexao: Mutex::new(conexao),
         }
@@ -235,6 +247,8 @@ pub struct FontesAms {
     /// Um cadastro por vez: dois juntos abririam duas sessões no mesmo AMS.
     cadastro: Mutex<()>,
     conector: Conector,
+    /// O app está saindo: não se abre mais sessão.
+    encerrado: AtomicBool,
 }
 
 impl Default for FontesAms {
@@ -249,6 +263,7 @@ impl FontesAms {
             fontes: RwLock::new(Vec::new()),
             cadastro: Mutex::new(()),
             conector,
+            encerrado: AtomicBool::new(false),
         }
     }
 
@@ -269,23 +284,39 @@ impl FontesAms {
 
     /// Abre a sessão de uma fonte já cadastrada, com a senha do cofre. **Uma** tentativa.
     fn abrir(&self, f: &FonteAms, conexao: &mut Conexao, cofre: &dyn Cofre) -> Result<(), String> {
+        if ler(&f.situacao).descartada {
+            return Err("fonte removida ou substituída".into());
+        }
         let cfg = f.cfg();
         let tentativa = if cfg.recusada {
-            Err("o AMS já recusou a senha guardada; informe a senha certa em \"Credenciais\" \
-                 (repetir bloqueia a conta)"
-                .to_string())
+            let resposta = match &cfg.recusa {
+                Some(r) => format!(". Resposta do AMS: {r}"),
+                None => String::new(),
+            };
+            Err(format!(
+                "o AMS já recusou a senha guardada; informe a senha certa em \"Credenciais\" \
+                 (repetir bloqueia a conta){resposta}"
+            ))
         } else {
             match cofre.ler(&cfg.ref_senha()) {
                 Err(e) => Err(e.to_string()),
                 Ok(senha) => (self.conector)(&cfg, senha.expor()).map_err(|e| {
-                    if matches!(e, Erro::Recusado(_)) {
-                        escrever(&f.situacao).cfg.recusada = true;
+                    // Limite de sessões não é senha errada: não marca, a próxima operação tenta.
+                    match &e {
+                        Erro::Recusado(m) if !e.limite_de_sessoes() => {
+                            let mut s = escrever(&f.situacao);
+                            s.cfg.recusada = true;
+                            s.cfg.recusa = Some(m.clone());
+                        }
+                        _ => {}
                     }
                     mensagem_de_conexao(&cfg, &e)
                 }),
             }
         };
         match tentativa {
+            // A saída do app começou durante o login: soltar a sessão já avisa o AMS.
+            Ok(_) if self.encerrado.load(Ordering::SeqCst) => Err("o app está fechando".into()),
             Ok(sessao) => {
                 escrever(&f.situacao)
                     .cfg
@@ -302,9 +333,9 @@ impl FontesAms {
         }
     }
 
-    /// Roda uma leitura na sessão aberta. Sessão que caiu é descartada; a próxima leitura tenta
-    /// reabrir **uma** vez. Login que falha (no start, no "reconectar" ou nessa tentativa) não
-    /// arma outra.
+    /// Roda uma leitura na sessão aberta. Sem sessão, faz **uma** tentativa de login (um motivo
+    /// antigo não impede); falhou, devolve o erro — nada repete sozinho. Sessão que caiu é
+    /// descartada.
     fn na_sessao<T>(
         &self,
         f: &FonteAms,
@@ -313,18 +344,16 @@ impl FontesAms {
         leitura: impl FnOnce(&mut dyn SessaoAms) -> Result<T, Erro>,
     ) -> Result<T, String> {
         if conexao.sessao.is_none() {
-            let motivo = ler(&f.situacao).motivo.clone();
-            if std::mem::take(&mut conexao.caiu) {
-                self.abrir(f, conexao, cofre).map_err(|e| {
-                    let queda = motivo.unwrap_or_default();
-                    let motivo = format!("{queda}; a reconexão automática falhou: {e}");
-                    f.marcar(false, Some(motivo.clone()));
-                    format!("AMS sem sessão — {motivo}")
-                })?;
-            } else if let Some(motivo) = motivo {
-                return Err(format!("AMS sem sessão — use \"reconectar\". Motivo: {motivo}"));
-            } else {
-                self.abrir(f, conexao, cofre)?;
+            let queda = std::mem::take(&mut conexao.caiu)
+                .then(|| ler(&f.situacao).motivo.clone())
+                .flatten();
+            if let Err(e) = self.abrir(f, conexao, cofre) {
+                let motivo = match queda {
+                    Some(queda) => format!("{queda}; a reconexão automática falhou: {e}"),
+                    None => format!("o login automático falhou: {e}"),
+                };
+                f.marcar(false, Some(motivo.clone()));
+                return Err(format!("AMS sem sessão — {motivo}"));
             }
         }
         let Some(sessao) = conexao.sessao.as_mut() else {
@@ -332,13 +361,14 @@ impl FontesAms {
         };
         match leitura(sessao.as_mut()) {
             Ok(v) => Ok(v),
+            Err(e) if sessao.viva() && e.limite_de_sessoes() => Err(texto_do_limite(&e)),
             Err(e) if sessao.viva() => Err(e.to_string()),
             Err(e) => {
                 let motivo = format!("a sessão com o AMS caiu ou expirou ({e})");
                 conexao.sessao = None;
                 conexao.nes = None;
                 conexao.agentes.clear();
-                conexao.caiu = !matches!(e, Erro::Recusado(_));
+                conexao.caiu = true;
                 f.marcar(false, Some(motivo.clone()));
                 Err(format!("{motivo} — repita a operação ou use \"reconectar\""))
             }
@@ -394,27 +424,50 @@ impl FontesAms {
         nomes
     }
 
-    /// Fecha as sessões (saída do app). Fonte no meio de uma chamada é deixada para o SO fechar,
-    /// para a saída não travar.
+    /// Fecha as sessões de todos os servidores (saída do app), o que avisa o AMS e libera o slot.
+    /// Fonte no meio de uma chamada é esperada até [`PRAZO_ENCERRAR`]; passou disso, fica para o SO
+    /// fechar, para a saída não travar.
     pub fn encerrar(&self) {
-        for f in self.todas() {
-            if let Ok(mut c) = f.conexao.try_lock() {
-                c.sessao = None;
-                c.nes = None;
-                c.agentes.clear();
-                c.caiu = false;
-                f.marcar(false, None);
+        self.encerrado.store(true, Ordering::SeqCst);
+        let prazo = Instant::now() + PRAZO_ENCERRAR;
+        let mut pendentes = self.todas();
+        loop {
+            pendentes.retain(|f| match f.conexao.try_lock() {
+                Ok(mut c) => {
+                    *c = Conexao::default();
+                    f.marcar(false, None);
+                    false
+                }
+                Err(TryLockError::Poisoned(c)) => {
+                    *c.into_inner() = Conexao::default();
+                    false
+                }
+                Err(TryLockError::WouldBlock) => true,
+            });
+            if pendentes.is_empty() || Instant::now() >= prazo {
+                return;
             }
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
 
+fn texto_do_limite(e: &Erro) -> String {
+    format!(
+        "o AMS recusou por limite de sessões desta conta — feche outra sessão/app e tente de novo. \
+         Resposta do AMS: {e}"
+    )
+}
+
 fn mensagem_de_conexao(cfg: &ConfigAms, e: &Erro) -> String {
     let alvo = format!("{}:{}", cfg.host, cfg.porta);
+    if e.limite_de_sessoes() {
+        return format!("{} (AMS {alvo})", texto_do_limite(e));
+    }
     match e {
-        Erro::Recusado(_) => format!(
+        Erro::Recusado(m) => format!(
             "o AMS {alvo} recusou usuário/senha. Não repita sem conferir a senha: a conta pode ser \
-             bloqueada"
+             bloqueada. Resposta do AMS: {m}"
         ),
         Erro::Tls(m) if m.starts_with("certificado diferente") => format!(
             "o certificado do AMS {alvo} mudou desde o cadastro ({m}). A senha não foi enviada. Se \
@@ -646,6 +699,7 @@ impl Aplicacao {
             }
         }
         escrever(&self.ams.fontes).retain(|f| !Arc::ptr_eq(f, &fonte));
+        escrever(&fonte.situacao).descartada = true;
         // Espera a chamada em curso. Quem ainda segurar a fonte não consegue reabrir.
         let mut conexao = fonte.conexao();
         *conexao = Conexao::default();
@@ -739,7 +793,11 @@ impl Aplicacao {
         let _substituida = {
             let mut lista = escrever(&self.ams.fontes);
             match anterior {
-                Some(i) => Some(std::mem::replace(&mut lista[i], fonte)),
+                Some(i) => {
+                    let velha = std::mem::replace(&mut lista[i], fonte);
+                    escrever(&velha.situacao).descartada = true;
+                    Some(velha)
+                }
                 None => {
                     lista.push(fonte);
                     None
@@ -870,6 +928,8 @@ mod testes {
         /// Certificado fixado que cada login recebeu.
         certificados: Vec<Option<String>>,
         recusar: bool,
+        /// Login recusado por limite de sessões (o texto diz).
+        limite: bool,
         /// Login falha por transporte.
         sem_rede: bool,
         /// A próxima leitura falha derrubando a conexão.
@@ -1007,6 +1067,9 @@ mod testes {
             r.certificados.push(cfg.certificado.clone());
             if r.recusar {
                 return Err(Erro::Recusado("não".into()));
+            }
+            if r.limite {
+                return Err(Erro::Recusado("Max number of sessions reached".into()));
             }
             if r.sem_rede {
                 return Err(Erro::Io(std::io::ErrorKind::TimedOut.into()));
@@ -1200,8 +1263,95 @@ mod testes {
         );
     }
 
+    /// Fonte já cadastrada (senha no cofre), sem sessão e sem motivo.
+    fn sem_sessao(app: &Aplicacao, id: &str) {
+        let cfg = entrada(id, "ams.lab").config().unwrap();
+        escrever(&app.ams.fontes).push(Arc::new(FonteAms::nova(cfg, Conexao::default())));
+    }
+
+    const SENHA_A: [(&str, &str); 1] = [("cofre://nokia-ams/a/senha", "s")];
+
     #[test]
-    fn reconexao_que_falha_nao_se_repete() {
+    fn sem_sessao_com_senha_no_cofre_abre_sozinho() {
+        let pasta = Pasta::nova("auto");
+        let (app, r) = app(&pasta, &SENHA_A);
+        sem_sessao(&app, "a");
+        assert_eq!(app.olts_ams_de("a").unwrap().len(), 1);
+        assert!(app.fontes_ams_de()[0].conectada);
+        assert_eq!(chamadas(&r), ["login a", "nes"]);
+    }
+
+    #[test]
+    fn motivo_antigo_nao_bloqueia_o_login_automatico() {
+        let pasta = Pasta::nova("motivo");
+        let (app, r) = app(&pasta, &SENHA_A);
+        sem_sessao(&app, "a");
+        r.lock().unwrap().sem_rede = true;
+        let e = app.olts_ams_de("a").unwrap_err();
+        assert!(e.contains("login automático falhou"), "{e}");
+        assert!(app.fontes_ams_de()[0].motivo.is_some());
+
+        r.lock().unwrap().sem_rede = false;
+        app.olts_ams_de("a").unwrap();
+        assert!(app.fontes_ams_de()[0].motivo.is_none());
+        assert_eq!(chamadas(&r), ["login a", "login a", "nes"]);
+    }
+
+    #[test]
+    fn recusa_por_limite_de_sessoes_nao_marca_e_tenta_de_novo() {
+        let pasta = Pasta::nova("limite");
+        let (app, r) = app(&pasta, &SENHA_A);
+        sem_sessao(&app, "a");
+        r.lock().unwrap().limite = true;
+        for _ in 0..2 {
+            let e = app.olts_ams_de("a").unwrap_err();
+            assert!(e.contains("limite de sessões desta conta"), "{e}");
+            assert!(e.contains("Max number of sessions reached"), "{e}");
+        }
+        assert!(!app.ams.configs()[0].recusada);
+
+        r.lock().unwrap().limite = false;
+        app.olts_ams_de("a").unwrap();
+        assert_eq!(chamadas(&r), ["login a", "login a", "login a", "nes"]);
+    }
+
+    #[test]
+    fn recusa_de_senha_marca_bloqueia_e_guarda_a_resposta_do_ams() {
+        let pasta = Pasta::nova("senha-recusada");
+        let (app, r) = app(&pasta, &SENHA_A);
+        sem_sessao(&app, "a");
+        r.lock().unwrap().recusar = true;
+        for _ in 0..3 {
+            let e = app.olts_ams_de("a").unwrap_err();
+            assert!(e.contains("Resposta do AMS: não"), "{e}");
+        }
+        assert_eq!(chamadas(&r), ["login a"]);
+        let disco = arquivo(&pasta).unwrap();
+        assert!(disco.contains("\"recusada\": true"), "{disco}");
+        assert!(disco.contains("\"recusa\": \"não\""), "{disco}");
+    }
+
+    #[test]
+    fn trocar_de_servidor_reusa_as_sessoes_e_sair_fecha_todas() {
+        let pasta = Pasta::nova("troca");
+        let (app, r) = app(&pasta, &[]);
+        app.adicionar_fonte_ams(entrada("a", "um.lab")).unwrap();
+        app.adicionar_fonte_ams(entrada("b", "dois.lab")).unwrap();
+        for id in ["a", "b", "a", "b"] {
+            app.olts_ams_de(id).unwrap();
+        }
+        assert_eq!(chamadas(&r), ["login a", "login b", "nes", "nes"]);
+        assert!(app.fontes_ams_de().iter().all(|f| f.conectada));
+
+        app.ams.encerrar();
+        assert_eq!(chamadas(&r)[4..], ["fechou", "fechou"]);
+        // Depois de sair não sobra sessão aberta: o que ainda logar é solto na hora.
+        assert!(app.olts_ams_de("a").unwrap_err().contains("fechando"));
+        assert_eq!(chamadas(&r)[6..], ["login a", "fechou"]);
+    }
+
+    #[test]
+    fn reabertura_que_falha_tenta_uma_vez_por_operacao() {
         for (nome, recusa) in [("volta-rede", false), ("volta-senha", true)] {
             let pasta = Pasta::nova(nome);
             let (app, r) = app(&pasta, &[]);
@@ -1216,13 +1366,15 @@ mod testes {
             }
             let e = app.olts_ams_de("a").unwrap_err();
             assert!(e.contains("reconexão automática falhou"), "{e}");
+            assert_eq!(chamadas(&r), ["login a"]);
             assert!(app.olts_ams_de("a").is_err());
             assert!(app.olts_ams_de("a").is_err());
             let dto = &app.fontes_ams_de()[0];
             assert!(!dto.conectada);
             let motivo = dto.motivo.clone().unwrap();
-            assert!(motivo.contains("caiu") && motivo.contains("falhou"), "{motivo}");
-            assert_eq!(chamadas(&r), ["login a"]);
+            assert!(motivo.contains("login automático falhou"), "{motivo}");
+            // Rede: uma tentativa por operação. Senha recusada: só a primeira.
+            assert_eq!(chamadas(&r).len(), if recusa { 1 } else { 3 });
             // Senha recusada na tentativa automática fica marcada no disco.
             let disco = arquivo(&pasta).unwrap();
             assert!(disco.contains(&format!("\"recusada\": {recusa}")), "{disco}");

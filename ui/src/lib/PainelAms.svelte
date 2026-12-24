@@ -238,6 +238,9 @@
 			{#if servidor.motivo}
 				<p class="falha">
 					{servidor.motivo}
+					<button onclick={() => reconectarServidor(servidor.id)} disabled={ams.lendo}
+						>reconectar</button
+					>
 					<button onclick={() => aoCredenciais(servidor)}>Credenciais</button>
 				</p>
 			{/if}
