@@ -581,3 +581,35 @@ só por `rack/slot/porta`, sem a fonte: abrir a mesma PON num lab Huawei mostrav
 PON); óptica e dados operacionais no módulo C não existem na fixture e a tela mostra erro em vez de "não
 informado" (deixado assim, de propósito); modo de autenticação do módulo C é deduzido pelo mock (fixture não tem
 o campo).
+
+---
+
+## 2026-12-24 (8) — três critérios da §7.3 fechados offline: replay do CLI, selo+paleta, p95 e cobertura
+
+Três frentes delegadas em paralelo (worktrees, nada em NE/AMS). Merge feito pelo coordenador,
+testes re-rodados na `main`.
+
+| Frente | Entrega | Prova |
+|---|---|---|
+| replay do canal CLI | `crates/nokia-cli/src/replay.rs` (`ReplaySessao` implementa `SessaoCli`, o mesmo ponto do telnet 23): o `CliTransport` e o `AdaptadorA` rodam inteiros com as fixtures, com o gate R1 valendo. Comando casa por **igualdade exata**; sem fixture = erro, não resposta vazia. Comentário no arquivo lista comando → fixture | `gpon-nokia-cli` 32 → **44** (12 de integração, `tests/replay.rs`) |
+| UI: selo de origem | `ui/scripts/badge.test.mjs` roda **dentro do build** (`test:selo`) e falha se algum bloco de resultado renderizar dado de módulo sem `origem(...)`; 5 blocos que estavam sem selo foram corrigidos | build: *selo de origem: 63 blocos em 5 arquivos* |
+| UI: paleta `Ctrl+K` | `ui/src/lib/Paleta.svelte` + `paleta.ts`: as 33 operações canônicas (30 no manifesto), módulo e nível, busca, teclado e `Esc`; a mensagem que dizia "a paleta Ctrl+K ainda não existe" aponta para ela. `paleta.test.mjs` falha se uma operação do manifesto ficar sem entrada | `npm run check` 0/0 · `npm run build` ok · testes de `ui/scripts` 2 → **4 arquivos** |
+| critério numérico §7.3(c) | `crates/transport/tests/p95_listagem_512.rs`: listagem de 512 ONUs no `InMemoryTransport`, 200 iterações + 10 de aquecimento, percentil *nearest-rank* | **release: p95 ≈ 2 ms** (SN 1,741 · última queda 2,044; p50 ~1,4–1,6 ms) contra meta de 3 s. Debug: 6,8 ms (SN) |
+| cobertura das 33 | `crates/transport/tests/cobertura_33.rs`: imprime a tabela 33 × classificação e falha se aparecer operação sem classe | 14 com variante · 4 escritas travadas pela guarda · 13 `NaoSuportado` **com motivo** · **2 sem classificação**: `discover_ne`, `set_source_credentials` (declaradas em `LACUNAS_CONHECIDAS`; o app cadastra fonte fora do `CanonicalCmd`) |
+
+- `export_inventory` era recusado no NE ao vivo **sem texto de motivo** — ganhou braço em
+  `app::ne::motivo_nao_suportado` (varredura de PONs, R1; o caminho previsto é o AMS).
+- São **19** variantes de `CanonicalCmd` cobrindo 18 operações (a contagem anterior de 18 estava errada;
+  `GetOnu` usa `GetOnu + GetOnuOperationalData`).
+- Contagens na `main` depois do merge: `gpon-app` 56 · `gpon-transport` **37** · `gpon-nokia-cli` **44**
+  · `gpon-domain` 32 · `tl1` 32 · `cofre` 7 · `mock-ne-nokia` 6+58 · `npm run check` 0/0 · build ok
+  (18 arquivos, nenhuma animação) · `cargo check -p suite-gpon --tests` ok.
+
+**Aberto (honesto):** o p95 é **em memória** — não cobre NE, CLI/XML, IPC do Tauri nem tela; o p95 de
+campo (512 ONUs sem varredura) continua pendente. A paleta e os selos novos não foram vistos na janela
+(no modo demo a paleta abre sem lista, como a matriz, porque as operações vêm do núcleo). A auditoria do
+selo é estática: cobre `<table>`, `<dl>`, `{#each}` e leituras de `.dto`, e não pega um dado solto num
+`<div>`. O replay usa fixtures sintéticas: nas fixtures o índice `sn:` devolve ONU de serial diferente do
+listado na PON (no NE real só ocorreria se a ONT mudasse entre os dois comandos). `test_connectivity`,
+`get_onu_auth_mode`, `export_inventory` e as 4 escritas **têm variante e ainda assim são recusados** pelo
+adaptador A — "ter variante" não é "o A atende".
