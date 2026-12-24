@@ -380,3 +380,30 @@ cargo build --release -p suite-gpon --features tauri/custom-protocol -j 1
 - `rc-preproc`: shim de `gcc -E` para o `windres` do ícone; `mingw-binutils`: `dlltool`.
 - Sem `tauri/custom-protocol` o exe procura a `devUrl` (`127.0.0.1:1420`); build `debug` não serve.
 - `-j 1`: com `-j 4` o `rustc` morre com `STATUS_STACK_BUFFER_OVERRUN` numa máquina de 8 GB.
+
+---
+
+## 2026-12-24 — v1: remover/recadastrar fonte e reconexão automática **com freio**
+
+Primeiro dos seis furos do relatório de lacunas do adaptador A que dava para fechar **sem rede**.
+
+| O que | Onde | Como está agora |
+|---|---|---|
+| remover fonte ao vivo | `Aplicacao::remover_fonte_ao_vivo(id)` | fecha as sessões, tira a config de `fontes_ao_vivo.json` e apaga `cofre://nokia-cli/<id>/cli` e `…/tl1`; falhou cofre ou disco, **nada** muda (dá para repetir) |
+| remover fonte AMS | `Aplicacao::remover_fonte_ams(id)` | idem para `fontes_ams.json`, `cofre://nokia-ams/<id>/senha` e a impressão do certificado |
+| editar = recadastrar | `adicionar_fonte_ao_vivo` / `adicionar_fonte_ams` com id existente | **substitui** config, segredo e sessão (autentica antes; sem duplicar; segredo antigo sai do cofre) |
+| reconexão automática | `Aplicacao::ne(fonte)` → `religar_se_caiu` (ao vivo); `na_sessao` (AMS) | **uma** tentativa na próxima operação, só quando a sessão **já autenticada** caiu. Recusa de login (start, cadastro, "reconectar" ou a própria tentativa) **nunca** arma outra — protege o cool-down ~4 min do NE e o bloqueio do AMS |
+| queda x recusa | `CliVigiada` / `Tl1Vigiada` | recusa da R1 não é queda; erro de I/O (ou resposta vazia) é queda e arma a reconexão |
+
+**Fora de propósito:** keep-alive periódico (mandaria comando ao NE sem medição — R1/R2) e `LOGOFF;`
+ao remover a fonte (o TL1 fecha sem `LOGOFF` até haver medição).
+
+**Prova:** `cargo test -p gpon-app` 40 → **50** testes (`sessao_que_cai_reconecta_uma_vez_na_proxima_operacao`,
+`reconexao_que_falha_nao_se_repete`, `login_recusado_no_start_nao_tenta_sozinho`,
+`vigia_marca_queda_de_entrada_e_saida_e_ignora_recusa_da_r1`, `remover_fonte_tira_config_segredos_e_sessao`,
+`remocao_recusada_pelo_cofre_nao_muda_nada`, `recadastrar_o_mesmo_id_substitui_config_e_segredos`) e
+`gpon-cofre` 7. Tudo com sessão falsa — **NE/AMS reais não exercitados**.
+
+**Aberto (honesto):** queda no meio de uma resposta só aparece na operação seguinte; CLI e TL1
+reconectam juntos (cada login CLI gera alarme major no AMS); operação recusada pela trava (export/massiva)
+ainda gasta a tentativa antes de recusar.
