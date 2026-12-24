@@ -66,6 +66,7 @@ fn main() -> ExitCode {
         porta,
         usuario,
         senha,
+        regravar: false,
     };
     if let Err(e) = app.adicionar_fonte_ams(entrada) {
         eprintln!("FALHOU login: {e}");

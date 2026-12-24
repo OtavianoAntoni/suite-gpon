@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
 	 * Inventário do servidor AMS (Nokia 5520) escolhido no topo: OLTs do domínio e busca de ONT
-	 * **dentro da OLT escolhida**. Servidor e OLTs vêm de `#lib/ams.svelte` (fonte única); o cadastro
-	 * é o `DialogoServidorAms`. Nenhuma regra mora aqui: limites são do núcleo (`gpon-app::ams`).
+	 * **dentro da OLT escolhida**. Servidor e OLTs vêm de `#lib/ams.svelte` (fonte única); cadastro e
+	 * credenciais são o `DialogoServidorAms`. Nenhuma regra mora aqui: limites são do núcleo
+	 * (`gpon-app::ams`).
 	 */
 	import { untrack } from 'svelte';
 	import {
@@ -12,7 +13,9 @@
 		reconectarServidor,
 		servidorAtivo
 	} from '#lib/ams.svelte';
-	import { ponteAms, type BuscaAms, type CriterioAms, type OntAms } from '#lib/ipc';
+	import { ponteAms, type BuscaAms, type CriterioAms, type FonteAms, type OntAms } from '#lib/ipc';
+
+	let { aoCredenciais }: { aoCredenciais: (servidor: FonteAms) => void } = $props();
 
 	let criterio = $state<CriterioAms>('serial');
 	let termo = $state('');
@@ -116,7 +119,13 @@
 			<button class="link" onclick={() => reconectarServidor(servidor.id)} disabled={ams.lendo}
 				>reconectar</button
 			>
-			{#if servidor.motivo}<p class="falha">{servidor.motivo}</p>{/if}
+			<button class="link" onclick={() => aoCredenciais(servidor)}>credenciais</button>
+			{#if servidor.motivo}
+				<p class="falha">
+					{servidor.motivo}
+					<button onclick={() => aoCredenciais(servidor)}>Credenciais</button>
+				</p>
+			{/if}
 		</div>
 
 		<div class="colunas">

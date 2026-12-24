@@ -46,6 +46,7 @@
 		FILTROS_PON,
 		type FiltroPon
 	} from '#lib/filtros';
+	import { avisoResolvido, servidorDoAviso } from '#lib/avisos';
 	import PainelAms from '#lib/PainelAms.svelte';
 	import DialogoServidorAms from '#lib/DialogoServidorAms.svelte';
 	import {
@@ -102,6 +103,12 @@
 	let vista = $state<'ams' | 'fonte'>('fonte');
 	let dialogoServidor = $state<DialogoServidorAms>();
 	let servidorNm = $derived(servidorAtivo());
+
+	// Servidor que passou a conectar: o aviso de "sem sessão" do start deixa de valer.
+	$effect(() => {
+		const restantes = avisos.filter((a) => !avisoResolvido(a, ams.servidores));
+		if (restantes.length < avisos.length) avisos = restantes;
+	});
 
 	function mostrarServidor() {
 		area = 'inventario';
@@ -831,7 +838,15 @@
 	{/if}
 	{#if avisos.length}
 		<div class="erro" role="status">
-			{#each avisos as a (a)}<div>{a}</div>{/each}
+			{#each avisos as a (a)}
+				{@const alvo = servidorDoAviso(a, ams.servidores)}
+				<div>
+					{a}
+					{#if alvo}
+						<button onclick={() => dialogoServidor?.abrir(alvo)}>Credenciais</button>
+					{/if}
+				</div>
+			{/each}
 		</div>
 	{/if}
 
@@ -1152,7 +1167,7 @@
 
 			<!-- Fica montado (só escondido) para não perder OLT escolhida e resultado ao trocar de área. -->
 			<div hidden={area !== 'inventario' || vista !== 'ams'}>
-				<PainelAms />
+				<PainelAms aoCredenciais={(s) => dialogoServidor?.abrir(s)} />
 			</div>
 
 			{#if area === 'inventario' && vista === 'fonte'}
@@ -1775,6 +1790,14 @@
 		color: #7f1d1d;
 		padding: 6px 12px;
 		border-bottom: 1px solid var(--cor-borda);
+	}
+	.erro button {
+		margin-left: 8px;
+		font: inherit;
+		color: var(--cor-texto);
+		background: var(--cor-superficie);
+		border: 1px solid var(--cor-borda);
+		cursor: pointer;
 	}
 
 	.corpo {

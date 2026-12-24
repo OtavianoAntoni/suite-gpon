@@ -1,9 +1,10 @@
 <script lang="ts">
 	/**
-	 * "+ Servidor": cadastro do servidor NM (AMS / Nokia 5520). Validação e cofre são do núcleo.
+	 * Servidor NM (AMS / Nokia 5520): "+ Servidor" cadastra; "Credenciais" regrava usuário e senha de
+	 * um já cadastrado (nome e endereço só leitura). Validação e cofre são do núcleo.
 	 */
 	import { atualizarServidores } from '#lib/ams.svelte';
-	import { dentroDoTauri, ponteAms } from '#lib/ipc';
+	import { dentroDoTauri, ponteAms, type FonteAms } from '#lib/ipc';
 
 	let { aoCadastrar }: { aoCadastrar: (id: string) => void } = $props();
 
@@ -11,11 +12,23 @@
 
 	let dialogo = $state<HTMLDialogElement>();
 	let form = $state(vazio());
+	/** Servidor cuja credencial está sendo regravada; `null` = cadastro novo. */
+	let alvo = $state.raw<FonteAms | null>(null);
 	let salvando = $state(false);
 	let erro = $state<string | null>(null);
 
-	export function abrir() {
+	export function abrir(servidor?: FonteAms) {
 		if (!dialogo || dialogo.open) return;
+		// Tentativa ainda em curso: reabre a mesma, sem trocar de alvo.
+		if (!salvando) {
+			// O rascunho do cadastro só sobrevive de um "+ Servidor" para outro.
+			if (servidor || alvo) form = vazio();
+			alvo = servidor ?? null;
+			if (alvo) {
+				const { id, rotulo, host, porta, usuario } = alvo;
+				form = { id, rotulo, host, porta, usuario, senha: '' };
+			}
+		}
 		dialogo.showModal();
 	}
 
@@ -35,7 +48,8 @@
 				host: form.host.trim(),
 				porta: Number(form.porta) || 9999,
 				usuario: form.usuario.trim(),
-				senha: form.senha
+				senha: form.senha,
+				regravar: alvo !== null
 			});
 			form = vazio();
 			await atualizarServidores();
@@ -53,7 +67,9 @@
 
 <dialog bind:this={dialogo} aria-labelledby="servidor-titulo" onclose={aoFechar}>
 	<header>
-		<h1 id="servidor-titulo">Servidor AMS (Nokia 5520)</h1>
+		<h1 id="servidor-titulo">
+			{alvo ? 'Credenciais do servidor' : 'Servidor AMS (Nokia 5520)'}
+		</h1>
 		<button class="link" onclick={() => dialogo?.close()}>fechar (Esc)</button>
 	</header>
 
@@ -61,12 +77,40 @@
 		<p class="meta">no navegador não há conexão com o AMS: abra o app (scripts/suite-gpon.cmd).</p>
 	{:else}
 		<form onsubmit={(e) => (e.preventDefault(), cadastrar())}>
-			<input bind:value={form.id} placeholder="id (ex.: ams-1)" class="mono" />
-			<input bind:value={form.rotulo} placeholder="rótulo" />
-			<input bind:value={form.host} placeholder="host / IP" class="mono" />
-			<input bind:value={form.porta} type="number" min="1" max="65535" placeholder="porta" />
-			<input bind:value={form.usuario} placeholder="usuário AMS" autocomplete="off" />
-			<input bind:value={form.senha} type="password" placeholder="senha" autocomplete="off" />
+			{#if alvo}
+				<dl>
+					<dt>nome</dt>
+					<dd>{alvo.rotulo}</dd>
+					<dt>IP / host</dt>
+					<dd class="mono">{alvo.host}</dd>
+					<dt>porta</dt>
+					<dd class="mono">{alvo.porta}</dd>
+					<dt>usuário atual</dt>
+					<dd class="mono">{alvo.usuario}</dd>
+				</dl>
+				{#if alvo.motivo}<p class="meta">{alvo.motivo}</p>{/if}
+				{#if alvo.motivo?.includes('certificado')}
+					<p class="falha">ao autenticar, o certificado novo do AMS é aceito e fixado.</p>
+				{/if}
+			{:else}
+				<input bind:value={form.id} placeholder="id (ex.: ams-1)" class="mono" />
+				<input bind:value={form.rotulo} placeholder="rótulo" />
+				<input bind:value={form.host} placeholder="host / IP" class="mono" />
+				<input bind:value={form.porta} type="number" min="1" max="65535" placeholder="porta" />
+			{/if}
+			<input
+				bind:value={form.usuario}
+				placeholder="usuário AMS"
+				aria-label="usuário AMS"
+				autocomplete="off"
+			/>
+			<input
+				bind:value={form.senha}
+				type="password"
+				placeholder="senha"
+				aria-label="senha"
+				autocomplete="off"
+			/>
 			<button
 				type="submit"
 				disabled={salvando ||
@@ -132,6 +176,19 @@
 		background: transparent;
 		color: var(--cor-acento);
 		padding: 2px 0;
+	}
+	dl {
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		gap: 2px 12px;
+		margin: 0 0 4px;
+	}
+	dt {
+		color: var(--cor-texto-suave);
+	}
+	dd {
+		margin: 0;
+		overflow-wrap: anywhere;
 	}
 	.meta {
 		color: var(--cor-texto-suave);

@@ -62,6 +62,9 @@ pub struct FonteAmsEntrada {
     pub porta: Option<u16>,
     pub usuario: String,
     pub senha: String,
+    /// "Credenciais": regrava o acesso de uma fonte já cadastrada, mesmo conectada.
+    #[serde(default)]
+    pub regravar: bool,
 }
 
 impl FonteAmsEntrada {
@@ -253,8 +256,8 @@ impl FontesAms {
     fn abrir(&self, f: &FonteAms, conexao: &mut Conexao, cofre: &dyn Cofre) -> Result<(), String> {
         let cfg = f.cfg();
         let tentativa = if cfg.recusada {
-            Err("o AMS já recusou a senha guardada; cadastre de novo com o mesmo id e a senha \
-                 certa (repetir bloqueia a conta)"
+            Err("o AMS já recusou a senha guardada; informe a senha certa em \"Credenciais\" \
+                 (repetir bloqueia a conta)"
                 .to_string())
         } else {
             match cofre.ler(&cfg.ref_senha()) {
@@ -350,7 +353,8 @@ fn mensagem_de_conexao(cfg: &ConfigAms, e: &Erro) -> String {
         ),
         Erro::Tls(m) if m.starts_with("certificado diferente") => format!(
             "o certificado do AMS {alvo} mudou desde o cadastro ({m}). A senha não foi enviada. Se \
-             a troca é esperada, cadastre de novo com o mesmo id"
+             a troca é esperada, regrave a senha em \"Credenciais\" (com a sessão aberta, \
+             \"reconectar\" antes)"
         ),
         outro => format!("não conectei no AMS {alvo}: {outro}"),
     }
@@ -516,25 +520,37 @@ impl Aplicacao {
         self.ams.todas().iter().map(|f| f.dto()).collect()
     }
 
-    /// Cadastra (ou refaz o cadastro de uma fonte sem sessão): autentica **antes** de gravar.
+    /// Cadastra, refaz o cadastro de uma fonte sem sessão ou, com `regravar`, troca a credencial
+    /// de uma conectada no mesmo endereço: autentica **antes** de gravar e de soltar a sessão atual.
     pub fn adicionar_fonte_ams(&self, entrada: FonteAmsEntrada) -> Result<FonteAmsDto, String> {
         let cfg = entrada.config()?;
         let _um_por_vez = self.ams.cadastro.lock().unwrap_or_else(|e| e.into_inner());
         let mut anterior = None;
+        // Regravar com a sessão aberta mantém o certificado fixado.
+        let mut fixado = None;
         for (i, f) in self.ams.todas().iter().enumerate() {
             let s = ler(&f.situacao);
+            let mesmo_endereco =
+                s.cfg.porta == cfg.porta && s.cfg.host.eq_ignore_ascii_case(&cfg.host);
             if s.cfg.id == cfg.id {
                 if s.conectada {
-                    return Err(format!("já existe fonte AMS '{}' conectada", cfg.id));
+                    if !(entrada.regravar && mesmo_endereco) {
+                        return Err(format!("já existe fonte AMS '{}' conectada", cfg.id));
+                    }
+                    fixado = s.cfg.certificado.clone();
                 }
                 anterior = Some(i);
-            } else if s.cfg.porta == cfg.porta && s.cfg.host.eq_ignore_ascii_case(&cfg.host) {
+            } else if mesmo_endereco {
                 return Err(format!(
                     "este AMS já está cadastrado como '{}' (uma sessão por AMS)",
                     s.cfg.id
                 ));
             }
         }
+        let cfg = ConfigAms {
+            certificado: fixado,
+            ..cfg
+        };
 
         let sessao = (self.ams.conector)(&cfg, &entrada.senha)
             .map_err(|e| format!("{}. Nada foi gravado", mensagem_de_conexao(&cfg, &e)))?;
@@ -555,13 +571,17 @@ impl Aplicacao {
             },
         ));
         let dto = fonte.dto();
-        {
+        // A sessão substituída só é solta no fim, fora da trava da lista (a tela não espera).
+        let _substituida = {
             let mut lista = escrever(&self.ams.fontes);
             match anterior {
-                Some(i) => lista[i] = fonte,
-                None => lista.push(fonte),
+                Some(i) => Some(std::mem::replace(&mut lista[i], fonte)),
+                None => {
+                    lista.push(fonte);
+                    None
+                }
             }
-        }
+        };
         self.guardar_ams();
         Ok(dto)
     }
@@ -665,6 +685,8 @@ mod testes {
     #[derive(Default)]
     struct Roteiro {
         chamadas: Vec<String>,
+        /// Certificado fixado que cada login recebeu.
+        certificados: Vec<Option<String>>,
         recusar: bool,
         /// A próxima leitura falha derrubando a conexão.
         derrubar: bool,
@@ -768,6 +790,7 @@ mod testes {
         app.ams = FontesAms::com_conector(Box::new(move |cfg, _senha| {
             let mut r = do_conector.lock().unwrap();
             r.chamadas.push(format!("login {}", cfg.id));
+            r.certificados.push(cfg.certificado.clone());
             if r.recusar {
                 return Err(Erro::Recusado("não".into()));
             }
@@ -788,7 +811,22 @@ mod testes {
             porta: None,
             usuario: "analista".into(),
             senha: "senha-secreta".into(),
+            regravar: false,
         }
+    }
+
+    /// O que o popup "Credenciais" manda para a fonte `ams-1`.
+    fn regravacao(host: &str, senha: &str) -> FonteAmsEntrada {
+        FonteAmsEntrada {
+            senha: senha.into(),
+            regravar: true,
+            ..entrada("ams-1", host)
+        }
+    }
+
+    fn senha_no_cofre(app: &Aplicacao) -> String {
+        let segredo = app.cofre.ler("cofre://nokia-ams/ams-1/senha").unwrap();
+        segredo.expor().to_string()
     }
 
     fn chamadas(r: &Compartilhado) -> Vec<String> {
@@ -933,6 +971,58 @@ mod testes {
         assert!(app3.adicionar_fonte_ams(entrada("a", "ams.lab")).unwrap().conectada);
         assert_eq!(app3.fontes_ams_de().len(), 1);
         assert!(arquivo(&pasta).unwrap().contains("\"recusada\": false"));
+    }
+
+    #[test]
+    fn senha_ausente_no_cofre_e_resolvida_regravando_a_credencial() {
+        let pasta = Pasta::nova("sem-cofre");
+        {
+            let (app, _) = app(&pasta, &[]);
+            app.adicionar_fonte_ams(entrada("ams-1", "ams.lab")).unwrap();
+        }
+        let (app, r) = app(&pasta, &[]);
+        app.carregar_fontes_ams();
+        // A tela acha o servidor pelo id entre aspas: o formato do aviso é contrato.
+        let aviso = app.avisos_de()[0].clone();
+        assert!(
+            aviso.starts_with("fonte AMS 'ams-1' sem sessão: credencial ausente no cofre"),
+            "{aviso}"
+        );
+        assert!(chamadas(&r).is_empty());
+
+        let dto = app.adicionar_fonte_ams(regravacao("ams.lab", "senha-nova")).unwrap();
+        assert!(dto.conectada && dto.motivo.is_none());
+        assert_eq!(senha_no_cofre(&app), "senha-nova");
+        assert_eq!(app.fontes_ams_de().len(), 1);
+        assert_eq!(chamadas(&r), ["login ams-1"]);
+    }
+
+    #[test]
+    fn regravar_conectada_so_troca_a_sessao_se_o_ams_aceitar() {
+        let pasta = Pasta::nova("regravar");
+        let (app, r) = app(&pasta, &[]);
+        app.adicionar_fonte_ams(entrada("ams-1", "ams.lab")).unwrap();
+        app.olts_ams_de("ams-1").unwrap();
+
+        r.lock().unwrap().recusar = true;
+        let e = app.adicionar_fonte_ams(regravacao("ams.lab", "errada")).unwrap_err();
+        assert!(e.contains("recusou"), "{e}");
+        assert!(app.fontes_ams_de()[0].conectada);
+        assert_eq!(senha_no_cofre(&app), "senha-secreta");
+        // Outro endereço não é troca de credencial.
+        let e = app.adicionar_fonte_ams(regravacao("outro.lab", "senha-nova")).unwrap_err();
+        assert!(e.contains("conectada"), "{e}");
+
+        r.lock().unwrap().recusar = false;
+        assert!(app.adicionar_fonte_ams(regravacao("ams.lab", "senha-nova")).unwrap().conectada);
+        assert_eq!(senha_no_cofre(&app), "senha-nova");
+        assert_eq!(app.fontes_ams_de().len(), 1);
+        assert_eq!(
+            chamadas(&r),
+            ["login ams-1", "nes", "login ams-1", "login ams-1", "fechou"]
+        );
+        let fixado = Some("ab12".to_string());
+        assert_eq!(r.lock().unwrap().certificados, [None, fixado.clone(), fixado]);
     }
 
     #[test]

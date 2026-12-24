@@ -401,6 +401,8 @@ export type FonteAmsEntrada = {
 	porta: number;
 	usuario: string;
 	senha: string;
+	/** Popup "Credenciais": troca o acesso de um servidor já cadastrado, mesmo conectado. */
+	regravar?: boolean;
 };
 
 export type OltAms = {
