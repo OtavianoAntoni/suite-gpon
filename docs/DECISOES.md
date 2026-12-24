@@ -613,3 +613,28 @@ selo é estática: cobre `<table>`, `<dl>`, `{#each}` e leituras de `.dto`, e n�
 listado na PON (no NE real só ocorreria se a ONT mudasse entre os dois comandos). `test_connectivity`,
 `get_onu_auth_mode`, `export_inventory` e as 4 escritas **têm variante e ainda assim são recusados** pelo
 adaptador A — "ter variante" não é "o A atende".
+
+---
+
+## 2026-12-24 (9) — ONU completa: dados do NE, auditoria do AMS, contadores TC, sessão do AMS
+
+Quatro frentes delegadas (worktrees; nada escrito em equipamento) e quatro medições autorizadas.
+
+| Entrega | O que é | Prova |
+|---|---|---|
+| **dados da ONU no NE** | parsers de `show equipment ont interface <AID> detail` e `info configure equipment ont interface <AID> flat`; `OnuDto` ganha `ficha` (27 campos: vendor, eqpt-ver-num, sw-ver-act/psv, act-ont-type, admin-state, actual-us-rate, planned-us-rate, num-tconts, template, cfgfile1/2, fec-up, subsloc-id…); abrir a ONU **carrega óptica e dados operacionais sozinho** (1 AID por abertura) e mostra **Operational Status / Down reason / RX / TX** no topo | `gpon-nokia-cli` 44, `gpon-app` 59 |
+| **auditoria campo × canal** | `docs/ONU-CAMPOS.md`: para cada campo, o que o NE dá, o que o AMS dá e o que a tela mostra. **O AMS não tem RX/TX/down reason** (os 132 atributos SMA são cadastro); o painel do AMS passou a pedir IP de gerência, MAC (EPON) e logical auth ID e agrupa o resto por família | `ams-jmx` 80, `gpon-app` 59 |
+| **`get_performance`** | `CanonicalCmd::GetPerformance` → `show equipment ont tc-layer ont-side current-interval <AID>` (só o **intervalo corrente**; o NE não informa duração/início) → bloco "Contadores TC" no detalhe da ONU | `gpon-nokia-cli` 50, `transport` 37, `gpon-app` 59, `mock` 60 |
+| **sessão do AMS** | login automático sem beco sem saída (motivo antigo não bloqueia), recusa por **limite de sessões** não marca a senha como recusada, uma sessão por servidor reusada na troca, fechamento limpo ao sair, mensagem com o texto que o AMS devolveu | `ams-jmx` 81, `gpon-app` 64 |
+| **medições (autorizadas)** | `get_performance` medido; `upgrade-status` existe mas veio `count : 0`; `oswp 1/2` = pacotes de software (o **ativo, índice 2, está `un-committed`**); FDB da ONU: `show vlan bridge-port-fdb 1/1/1/1/9/14/1` (campos `port | vlan-id | mac | fdb-id | status | vmac`, sem idade); `info configure bridge port <AID>/<uni>` = vlan-id/pvid/l2fwder-vlan/tag/max-unicast-mac. **`info configure qos interface ont ?` travou 2×** — não repetir | `suite-gpon-evidence/cli-servico-pm*`, `cli-fdb-20261224`, `cli-bridge-port-20261224` |
+
+**Decisões do dono (24/12):** medições autorizadas (feitas em parte); **hora de queda fora do escopo**
+(massiva fica desligada); **sem escrita e sem Fase 2** — foco em amadurecer o Nokia AMS; verificação
+visual na janela depois.
+
+**Aberto:** abrir a ONU agora dispara 4–5 comandos (~20 s) — é o preço de mostrar tudo; Operational
+Status vem da listagem da PON (o "ler de novo" não o atualiza); `list_services` (VLAN/GEM/T-CONT/perfil)
+ainda sem comando medido; o **índice UNI** de uma ONT não é informado por comando conhecido (o `/14/1`
+foi inferido pelo tipo `hgu`) — por isso o FDB ainda não vira tela; `test_connectivity`,
+`get_onu_auth_mode` e `export_inventory` têm variante e o adaptador A recusa; a mensagem de recusa do
+AMS por limite de sessões **não foi vista ao vivo** (só o tratamento no código).
