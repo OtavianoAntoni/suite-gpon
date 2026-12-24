@@ -177,8 +177,21 @@ pub struct InventoryExport {
     pub sha256: String,
 }
 
+/// Óptica de uma ONU — só os campos medidos no `show equipment ont optics … xml` (23/12/2026).
+/// `None` = o NE não informou (não é zero!). Sem `Eq`: há `f32`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpticaOnu {
+    pub ont_idx: String,
+    pub rx_dbm: Option<f32>,
+    pub tx_dbm: Option<f32>,
+    pub temperatura_c: Option<f32>,
+    pub tensao_v: Option<f32>,
+    pub laser_bias: Option<f32>,
+    pub olt_rx_dbm: Option<f32>,
+}
+
 /// Resultado de um `exec` — sempre tipado, nunca um blob de texto.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CanonicalResult {
     Sources(Vec<Source>),
     Connectivity(ConnectivityReport),
@@ -189,6 +202,8 @@ pub enum CanonicalResult {
     Onu(Onu),
     AuthMode(AuthMode),
     Profiles(Vec<Profile>),
+    Profile(Profile),
+    Optical(OpticaOnu),
     Alarms(Vec<Alarm>),
     Export(InventoryExport),
     Ack(WriteAck),
@@ -207,6 +222,8 @@ impl CanonicalResult {
             Self::Onu(_) => "onu",
             Self::AuthMode(_) => "auth_mode",
             Self::Profiles(_) => "profiles",
+            Self::Profile(_) => "profile",
+            Self::Optical(_) => "optical",
             Self::Alarms(_) => "alarms",
             Self::Export(_) => "export",
             Self::Ack(_) => "ack",
@@ -236,6 +253,28 @@ mod tests {
             }
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn contrato_da_optica_preserva_o_que_o_ne_nao_informou() {
+        let r = CanonicalResult::Optical(OpticaOnu {
+            ont_idx: "1/1/5/16/5".into(),
+            rx_dbm: Some(-24.5),
+            tx_dbm: None,
+            temperatura_c: None,
+            tensao_v: None,
+            laser_bias: None,
+            olt_rx_dbm: None,
+        });
+        assert_eq!(r.tipo(), "optical");
+        let CanonicalResult::Optical(o) = r else { panic!("optical") };
+        assert_eq!((o.rx_dbm, o.tx_dbm), (Some(-24.5), None));
+    }
+
+    #[test]
+    fn contrato_do_perfil_pontual() {
+        let p = Profile { nome: "p".into(), kind: ProfileKind::Line, versao: String::new() };
+        assert_eq!(CanonicalResult::Profile(p).tipo(), "profile");
     }
 
     #[test]

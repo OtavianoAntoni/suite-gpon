@@ -9,8 +9,8 @@ use gpon_app::ams::{
 use gpon_app::ao_vivo::FonteAoVivoEntrada;
 use gpon_app::ne::{
     self, Aplicacao, AlarmeDto, AuditoriaDto, BuscaDto, CofreDto, ConectividadeDto, ConfirmacaoDto,
-    FonteDto, InventarioDto, MassivaDto, ModoAuthDto, OltDetalheDto, OltDto, OnuDto, PaginaOnusDto,
-    PedidoEntrada, PerfilDto, PonDto, PreviaDto,
+    FonteDto, InventarioDto, MassivaDto, ModoAuthDto, OltDetalheDto, OltDto, OnuDto, OpticaDto,
+    PaginaOnusDto, PedidoEntrada, PerfilDto, PonDto, PreviaDto,
 };
 use gpon_transport::OrdemOnu;
 
@@ -124,6 +124,27 @@ pub fn listar_perfis(
     kind: Option<String>,
 ) -> Result<Vec<PerfilDto>, String> {
     ne::perfis_de(&*app, &fonte, kind.as_deref().unwrap_or("bandwidth"))
+}
+
+/// `get_profile` — um perfil pelo tipo e nome exato.
+#[tauri::command]
+pub fn perfil(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    kind: String,
+    nome: String,
+) -> Result<PerfilDto, String> {
+    ne::perfil_de(&*app, &fonte, &kind, &nome)
+}
+
+/// `get_onu_optical` — óptica de uma ONU.
+#[tauri::command]
+pub fn optica_onu(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    onu: String,
+) -> Result<OpticaDto, String> {
+    ne::optica_de(&*app, &fonte, &onu)
 }
 
 /// `get_onu_auth_mode` — modo de autenticação da ONU.

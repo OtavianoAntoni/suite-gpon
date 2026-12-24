@@ -194,7 +194,8 @@ impl OrdemOnu {
 
 /// Um comando canônico. Cobre o escopo da **Fase 1** (16 operações, §7.1); as outras 17 entram
 /// quando a fase delas chegar — e o teste `toda_operacao_do_escopo_da_fase_1_tem_comando_canonico`
-/// impede que este enum e a SPEC divergirem.
+/// impede que este enum e a SPEC divergirem. Da Fase 2 já estão aqui `get_onu_optical` e
+/// `get_profile`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CanonicalCmd {
     ListSources,
@@ -239,6 +240,16 @@ pub enum CanonicalCmd {
         source: SourceId,
         filtro: Option<String>,
     },
+    /// Óptica de **uma** ONU (§1.3 nº 9). Um alvo por comando (R1).
+    GetOnuOptical {
+        onu: OnuId,
+    },
+    /// Um perfil pelo nome exato (§1.3 nº 13).
+    GetProfile {
+        source: SourceId,
+        kind: ProfileKind,
+        nome: String,
+    },
     ExportInventory {
         filtro: Option<String>,
     },
@@ -277,6 +288,8 @@ impl CanonicalCmd {
             Self::GetOnuAuthMode { .. } => "get_onu_auth_mode",
             Self::ListProfiles { .. } => "list_profiles",
             Self::ListAlarms { .. } => "list_alarms",
+            Self::GetOnuOptical { .. } => "get_onu_optical",
+            Self::GetProfile { .. } => "get_profile",
             Self::ExportInventory { .. } => "export_inventory",
             Self::AuthorizeOnu { .. } => "authorize_onu",
             Self::DeauthorizeOnu { .. } => "deauthorize_onu",
@@ -330,5 +343,30 @@ impl CanonicalCmd {
             Self::ResetOnu { onu: u.clone() },
             Self::SetOnuDescription { onu: u, texto: String::new() },
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optica_e_perfil_usam_o_id_canonico_do_dominio() {
+        let casos = [
+            (CanonicalCmd::GetOnuOptical { onu: OnuId::novo("ont-1-1-5-16-5") }, "get_onu_optical"),
+            (
+                CanonicalCmd::GetProfile {
+                    source: SourceId::novo("f"),
+                    kind: ProfileKind::Line,
+                    nome: "p".into(),
+                },
+                "get_profile",
+            ),
+        ];
+        for (cmd, id) in casos {
+            assert_eq!(cmd.id(), id);
+            assert!(gpon_domain::ops::by_id(id).is_some(), "{id} não está na §1.3");
+            assert!(!cmd.destrutiva(), "{id} é leitura");
+        }
     }
 }

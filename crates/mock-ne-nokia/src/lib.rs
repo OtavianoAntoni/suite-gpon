@@ -11,8 +11,8 @@
 use gpon_domain::ops::Module;
 use gpon_transport::testing::InMemoryTransport;
 use gpon_transport::{
-    Alarm, Olt, OltId, Onu, OnuEstado, OnuId, PonPort, PonRef, Profile, ProfileKind, Severidade,
-    Source, SourceId, Tecnologia,
+    Alarm, Olt, OltId, Onu, OnuEstado, OnuId, OpticaOnu, PonPort, PonRef, Profile, ProfileKind,
+    Severidade, Source, SourceId, Tecnologia,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -357,9 +357,23 @@ impl Fixture {
                     ack: campo(&c, "ack").unwrap_or("0") == "1",
                 }),
 
+                "optica" => {
+                    let onu = OnuId::novo(exigir(&c, "onu", &nome_arq, n)?);
+                    let o = OpticaOnu {
+                        ont_idx: exigir(&c, "ont_idx", &nome_arq, n)?.to_string(),
+                        rx_dbm: num(&c, "rx", &nome_arq, n)?,
+                        tx_dbm: num(&c, "tx", &nome_arq, n)?,
+                        temperatura_c: num(&c, "temp", &nome_arq, n)?,
+                        tensao_v: num(&c, "volt", &nome_arq, n)?,
+                        laser_bias: num(&c, "bias", &nome_arq, n)?,
+                        olt_rx_dbm: num(&c, "olt_rx", &nome_arq, n)?,
+                    };
+                    t.opticas.push((onu, o));
+                }
+
                 outro => {
                     return Err(erro(format!(
-                        "tipo de registro desconhecido: {outro:?} (esperado fonte|olt|pon|onu|perfil|alarme)"
+                        "tipo de registro desconhecido: {outro:?} (esperado fonte|olt|pon|onu|perfil|alarme|optica)"
                     )))
                 }
             }
