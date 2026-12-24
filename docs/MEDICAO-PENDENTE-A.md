@@ -44,10 +44,26 @@ abertos.
 
 | Operação | Comando candidato (a confirmar com `?` antes) | O que falta saber |
 |---|---|---|
-| `get_performance` | `show equipment ont tc-layer ont-side current-interval ?` → depois com o AID | posição do AID e contadores disponíveis |
-| `list_services` | `info configure bridge … <AID>` / `info configure qos interface … <AID>` / `show equipment ont tc-layer ont-side …` | onde VLAN/GEM/T-CONT/perfil aparecem para uma ONT |
+| `list_services` | `info configure bridge port <AID>` (formato do AID confirmado pela ajuda; `info configure qos interface ont ?` **travou 15 s** em 2 rodadas — não repetir) | onde VLAN/GEM/T-CONT/perfil aplicado aparecem para uma ONU |
 | `list_onu_register_history` | — | o NE **não** informa data/hora de queda (`operational-data` só dá o motivo) ⇒ massiva por hora de queda continua bloqueada por fonte de dado |
 | `download_backup` | `admin software-mngt database upload` (ação) | é escrita e depende de servidor FTP/SFTP configurado; fora da v1 |
+
+### 2.1 Rodada 2 (24/12, autorizada: 1 login, 1 sessão, 43 s, 5 comandos, sem `SARB`)
+
+Evidência local: `suite-gpon-evidence/cli-servico-pm2-20261224/` (raw + INDEX) e nota
+`dev/claude-coordenador/notas/medicao-cli-servico-pm2-20261224.md`.
+
+| Comando | O que veio | Veredito |
+|---|---|---|
+| `show equipment ont tc-layer ont-side current-interval 1/1/1/1/9` | tabela `current-interval`, `count : 1`: `lost frags-down`, `lost frags-up`, `receive frags`, `transmit frags`, `receive-blocks`, `transmit-blocks`, `bad headers` | **`get_performance` medido** (só intervalo corrente; **sem** duração/início/hora) |
+| `show software-mngt upgrade-status` | 591 bytes, colunas `phase/slot/planned-type/upgrade-action/protected-ports/upgrade-state`, `upgrade-status count : 0` | existe; **nenhuma linha preenchida vista** (tarefa real nunca observada) |
+| `show software-mngt oswp 1` / `oswp 2` | `index, name, availability, act-status, commit status`: 1 = `OSWPAA62.611` enabled/not-active/committed; 2 = `L6GPAA62.746` enabled/**active/un-committed** | é **versão de software**, não lista de tarefas; o pacote ativo está `un-committed` |
+| `info configure qos interface ont ?` | nada em 15 s (só eco; o CLI redesenhou `ont:?`) | **travou** — 2ª vez. Não repetir |
+
+Rodada 1 (só ajudas, 8 de 9 responderam): confirmou `show equipment ont tc-layer ont-side
+current-interval <AID>` (aceita o AID), `show software-mngt upgrade-status` (sem AID),
+`oswp` 1..2, `info configure qos interface` (tipos `ont`, `pon`, `uni:ng2`, `vlan`…),
+`info configure bridge` → `port`. Evidência: `suite-gpon-evidence/cli-servico-pm-20261224/`.
 
 `admin software-mngt database upload` é **ação/escrita** — continua fora (depende de servidor FTP/SFTP
 configurado e de decisão do dono; ver playbook).
