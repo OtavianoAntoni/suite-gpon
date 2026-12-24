@@ -3,7 +3,7 @@
  * árvore e a área Inventário. Nenhuma regra mora aqui — validação, cofre e limites são do núcleo
  * (`gpon-app::ams`). Só há chamada ao AMS por ação do operador; no start lê-se apenas o cadastro.
  */
-import { ponteAms, type FonteAms, type OltAms } from '#lib/ipc';
+import { ponteAms, type FonteAms, type OltAms, type OntsDaOltAms } from '#lib/ipc';
 
 export const ams = $state({
 	servidores: [] as FonteAms[],
@@ -21,6 +21,53 @@ export const ams = $state({
 let geracao = 0;
 
 const texto = (e: unknown) => String(e).replace(/^Error:\s*/, '');
+
+/** ONUs carregadas por ação do operador; valem só para o par (servidor, OLT) de onde vieram. */
+class OnusDaOlt {
+	fonte = $state<string | null>(null);
+	ne = $state<number | null>(null);
+	lendo = $state(false);
+	erro = $state<string | null>(null);
+	/** `raw`: até milhares de linhas, sempre trocadas por inteiro. */
+	dados = $state.raw<OntsDaOltAms | null>(null);
+}
+export const onus = new OnusDaOlt();
+
+/** Resposta de uma OLT que o operador já deixou é descartada. */
+let pedidoOnus = 0;
+
+export function descartarOnusDeOutraOlt() {
+	if (onus.fonte === ams.sel && onus.ne === (ams.olt?.ne_id ?? null)) return;
+	pedidoOnus++;
+	onus.fonte = null;
+	onus.ne = null;
+	onus.lendo = false;
+	onus.erro = null;
+	onus.dados = null;
+}
+
+/** Uma consulta ao AMS (~2 s, até ~1,3 MB); só por clique do operador. */
+export async function carregarOnus() {
+	const fonte = ams.sel;
+	const ne = ams.olt?.ne_id;
+	if (!fonte || ne === undefined) return;
+	if (onus.lendo && onus.fonte === fonte && onus.ne === ne) return;
+	const meu = ++pedidoOnus;
+	onus.fonte = fonte;
+	onus.ne = ne;
+	onus.lendo = true;
+	onus.erro = null;
+	onus.dados = null;
+	try {
+		const r = await ponteAms.ontsDaOlt(fonte, ne);
+		if (meu === pedidoOnus) onus.dados = r;
+	} catch (e) {
+		if (meu === pedidoOnus) onus.erro = texto(e);
+	} finally {
+		if (meu === pedidoOnus) onus.lendo = false;
+		await atualizarEstado();
+	}
+}
 
 export function servidorAtivo(): FonteAms | null {
 	return ams.servidores.find((s) => s.id === ams.sel) ?? null;
@@ -57,6 +104,7 @@ export function esquecerServidor(id: string) {
 	ams.filtro = '';
 	ams.erro = null;
 	ams.lendo = false;
+	descartarOnusDeOutraOlt();
 }
 
 function ativar(id: string) {
@@ -66,6 +114,7 @@ function ativar(id: string) {
 	ams.filtro = '';
 	ams.erro = null;
 	ams.lendo = true;
+	descartarOnusDeOutraOlt();
 }
 
 /** Torna `id` o servidor de consulta e lista as OLTs do domínio dele. */

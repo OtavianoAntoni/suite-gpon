@@ -9,6 +9,9 @@
 	import {
 		ams,
 		atualizarEstado,
+		carregarOnus,
+		descartarOnusDeOutraOlt,
+		onus,
 		esquecerServidor,
 		oltsFiltradas,
 		reconectarServidor,
@@ -20,7 +23,9 @@
 		type BuscaAms,
 		type CriterioAms,
 		type FonteAms,
-		type OntAms
+		type OntAms,
+		type OntDaOltAms,
+		type PonAms
 	} from '#lib/ipc';
 
 	let {
@@ -64,6 +69,25 @@
 	let lendoDetalhe = $state(false);
 	let erroDetalhe = $state<string | null>(null);
 
+	/** A ONU aberta veio da árvore LT > PON (o detalhe aparece junto dela, não na busca). */
+	let ontDaArvore = $state(false);
+	/** PON escolhida na árvore; `'sem'` = as sem posição. */
+	let ponSel = $state<{ lt: number; pon: number } | 'sem' | null>(null);
+
+	const daOlt = $derived(onus.fonte === ams.sel && onus.ne === (ams.olt?.ne_id ?? null));
+	const lista = $derived(daOlt ? onus.dados : null);
+	const ponAberta = $derived.by((): (PonAms & { lt: number }) | null => {
+		const sel = ponSel;
+		if (!lista || !sel || sel === 'sem') return null;
+		const pon = lista.lts.find((l) => l.lt === sel.lt)?.pons.find((p) => p.pon === sel.pon);
+		return pon ? { ...pon, lt: sel.lt } : null;
+	});
+	const linhas = $derived<OntDaOltAms[]>(
+		lista
+			? (ponSel === 'sem' ? lista.sem_posicao : (ponAberta?.onts ?? [])).map((i) => lista.onts[i])
+			: []
+	);
+
 	// Resposta que chega depois de o operador trocar de servidor/OLT é descartada.
 	let pedido = 0;
 
@@ -77,18 +101,59 @@
 		busca = null;
 		erroBusca = null;
 		buscando = false;
-		ont = null;
-		detalhe = null;
-		erroDetalhe = null;
-		lendoDetalhe = false;
+		limparDetalhe();
 	}
 
 	// Servidor ou OLT trocados (aqui, na árvore ou no topo): o resultado anterior não vale mais.
 	$effect(() => {
 		void ams.sel;
 		void ams.olt;
-		untrack(limparBusca);
+		untrack(() => {
+			limparBusca();
+			descartarOnusDeOutraOlt();
+		});
 	});
+
+	// Lista nova (ou descartada): a PON escolhida não vale mais.
+	$effect(() => {
+		void onus.dados;
+		untrack(() => {
+			ponSel = null;
+			if (ontDaArvore) limparDetalhe();
+		});
+	});
+
+	function limparDetalhe() {
+		ont = null;
+		ontDaArvore = false;
+		detalhe = null;
+		erroDetalhe = null;
+		lendoDetalhe = false;
+	}
+
+	const caminhoDe = (o: OntDaOltAms) =>
+		o.lt === null || o.pon === null ? 'ONU sem posição' : `LT${o.lt} · PON ${o.pon} · ONT ${o.ont ?? '?'}`;
+
+	/** O detalhe é o mesmo da busca: só o `detalhar_ont_ams` pelo moid. */
+	function abrirDaArvore(o: OntDaOltAms) {
+		if (!lista) return;
+		abrirOnt(
+			{
+				origem: 'AMS',
+				ne_id: lista.ne_id,
+				olt: lista.olt,
+				nome_amigavel: o.nome_amigavel,
+				caminho: caminhoDe(o),
+				moid: o.moid,
+				serial: o.serial,
+				alias1: o.alias1,
+				alias2: o.alias2,
+				loc_id: o.loc_id,
+				outros: []
+			},
+			true
+		);
+	}
 
 	/** Onde a ONT está: nome da OLT (resolvido ou vindo do AMS), senão o `elementNr` do moid. */
 	function ondeEsta(o: OntAms): string {
@@ -125,8 +190,10 @@
 		}
 	}
 
-	async function abrirOnt(o: OntAms) {
+	async function abrirOnt(o: OntAms, daArvore = false) {
 		ont = o;
+		ontDaArvore = daArvore;
+		lendoDetalhe = false;
 		detalhe = null;
 		erroDetalhe = null;
 		const fonte = ams.sel;
@@ -203,6 +270,136 @@
 	</div>
 {/snippet}
 
+{#snippet painelDetalhe()}
+	{#if ont}
+		<div class="detalhe-ont">
+			<strong>{ont.caminho ?? 'ONT'}</strong>
+			<div class="meta mono">{ont.nome_amigavel ?? ''}</div>
+			<div class="mono">{ont.moid ?? 'moid não reconhecido'}</div>
+			<!-- na árvore os dados da linha já estão na tabela; a ficha é a do detalhe -->
+			{#if !ontDaArvore}{@render ficha(ont as FichaAms, 'o que veio na busca')}{/if}
+			{#if lendoDetalhe}
+				<p class="meta">consultando o detalhe no AMS…</p>
+			{:else if erroDetalhe}
+				<p class="falha">detalhe por moid: {erroDetalhe}</p>
+			{:else if detalhe}
+				{@render ficha(detalhe as FichaAms, 'lido pelo moid')}
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet arvoreDaOlt()}
+	<div class="bloco arvore" data-resultado="ONUs da OLT no AMS">
+		<strong>ONUs de {ams.olt?.nome}</strong>
+		{@render origem('A')}
+		<div class="linha">
+			<button
+				disabled={daOlt && onus.lendo}
+				title="Uma consulta ao inventário do AMS (~2 s, até ~1,3 MB). Não fala com o NE."
+				onclick={() => carregarOnus()}
+			>
+				{lista ? 'recarregar' : 'carregar'} ONUs da OLT
+			</button>
+			<span class="meta">consulta de ~2 s e até ~1,3 MB no AMS</span>
+		</div>
+		{#if daOlt && onus.lendo}
+			<p class="meta">lendo as ONUs no AMS…</p>
+		{:else if daOlt && onus.erro}
+			<p class="falha" role="alert">
+				{onus.erro}
+				<button onclick={() => carregarOnus()}>tentar de novo</button>
+			</p>
+		{:else if lista}
+			{#if lista.no_teto}
+				<p class="parcial" role="alert">
+					<b>Lista PARCIAL:</b>
+					{lista.onts.length} ONUs carregadas — o AMS pode ter mais. LTs e PONs podem faltar ou
+					estar incompletas.
+				</p>
+			{:else if lista.onts.length}
+				<p class="meta">{lista.onts.length} ONUs no inventário do AMS (tipo ont)</p>
+			{:else}
+				<p class="falha">
+					o AMS não devolveu ONUs nesta consulta — isso não prova que a OLT não tem.
+				</p>
+			{/if}
+			{#if lista.lt_pelo_slot}
+				<p class="meta">LT calculada do slot do AMS (slotNr − 2, medido numa só OLT).</p>
+			{/if}
+
+			{#each lista.lts as l (l.lt)}
+				<div class="lt">
+					<b>LT{l.lt}</b>
+					{#each l.pons as p (p.pon)}
+						<button
+							class="pon"
+							class:sel={ponAberta?.lt === l.lt && ponAberta.pon === p.pon}
+							class:vazia={p.estado !== 'com_onus'}
+							onclick={() => (ponSel = { lt: l.lt, pon: p.pon })}
+						>
+							PON {p.pon} ·
+							{p.estado === 'com_onus'
+								? p.onts.length
+								: p.estado === 'sem_onu'
+									? 'sem ONU'
+									: 'não carregada'}
+						</button>
+					{/each}
+				</div>
+			{/each}
+			{#if lista.sem_posicao.length}
+				<div class="lt">
+					<button class="pon" class:sel={ponSel === 'sem'} onclick={() => (ponSel = 'sem')}>
+						sem LT/PON · {lista.sem_posicao.length}
+					</button>
+				</div>
+			{/if}
+
+			{#if ponAberta || ponSel === 'sem'}
+				<strong>
+					{ponAberta ? `LT${ponAberta.lt} · PON ${ponAberta.pon}` : 'ONUs sem LT/PON'}
+				</strong>
+				{#if ponAberta?.estado === 'sem_onu'}
+					<p class="meta">PON sem ONU no inventário do AMS (tipo ont).</p>
+				{:else if ponAberta?.estado === 'nao_carregada'}
+					<p class="falha">
+						PON não carregada: a lista não permite dizer se há ONU nela. Para uma ONU específica, use
+						a busca por serial.
+					</p>
+				{:else}
+					<div class="tabela-pon">
+						<table>
+							<thead>
+								<tr>
+									<th>ONT</th><th>SN</th><th>alias 1 (desc1)</th><th>alias 2 (desc2)</th>
+									<th>locId</th><th>moid</th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each linhas as o, i (i)}
+									<tr
+										class:sel={ontDaArvore && o.moid !== null && ont?.moid === o.moid}
+										onclick={() => abrirDaArvore(o)}
+									>
+										<td><button class="link">{o.ont ?? '—'}</button></td>
+										<td class="mono">{o.serial ?? '—'}</td>
+										<td>{o.alias1 ?? '—'}</td>
+										<td>{o.alias2 ?? '—'}</td>
+										<td>{o.loc_id ?? '—'}</td>
+										<td class="mono moid">{o.moid ?? '—'}</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{/if}
+			{/if}
+			{#if ontDaArvore}{@render painelDetalhe()}{/if}
+		{/if}
+	</div>
+{/snippet}
+
 {#if servidor}
 	<section class="ams" data-resultado="servidor AMS">
 		<header>
@@ -272,6 +469,8 @@
 				{/if}
 			</div>
 
+			<div>
+			{#if ams.olt}{@render arvoreDaOlt()}{/if}
 			<div class="bloco consulta">
 				<strong
 					>buscar ONT {criterio === 'serial' && !ams.olt
@@ -338,21 +537,8 @@
 					{/if}
 				{/if}
 
-				{#if ont}
-					<div class="detalhe-ont">
-						<strong>{ont.caminho ?? 'ONT'}</strong>
-						<div class="meta mono">{ont.nome_amigavel ?? ''}</div>
-						<div class="mono">{ont.moid ?? 'moid não reconhecido'}</div>
-						{@render ficha(ont as FichaAms, 'o que veio na busca')}
-						{#if lendoDetalhe}
-							<p class="meta">consultando o detalhe no AMS…</p>
-						{:else if erroDetalhe}
-							<p class="falha">detalhe por moid: {erroDetalhe}</p>
-						{:else if detalhe}
-							{@render ficha(detalhe as FichaAms, 'lido pelo moid')}
-						{/if}
-					</div>
-				{/if}
+				{#if ont && !ontDaArvore}{@render painelDetalhe()}{/if}
+			</div>
 			</div>
 		</div>
 	</section>
@@ -486,6 +672,46 @@
 	}
 	tbody tr {
 		cursor: pointer;
+	}
+	.colunas > div {
+		min-width: 0;
+	}
+	.parcial {
+		border: 1px solid #b45309;
+		color: #b45309;
+		padding: 6px 8px;
+		margin: 6px 0;
+	}
+	.lt {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px;
+		margin: 6px 0;
+	}
+	.lt b {
+		min-width: 3.2em;
+	}
+	button.pon {
+		font-size: 11px;
+		padding: 1px 6px;
+	}
+	button.pon.vazia {
+		border-style: dashed;
+		color: var(--cor-texto-suave);
+	}
+	button.pon.sel {
+		background: var(--cor-fundo);
+		outline: 1px solid var(--cor-acento);
+	}
+	.tabela-pon {
+		max-height: 45vh;
+		overflow: auto;
+		margin-top: 4px;
+	}
+	.moid {
+		overflow-wrap: anywhere;
+		user-select: text;
 	}
 	.detalhe-ont {
 		border-top: 1px solid var(--cor-borda);

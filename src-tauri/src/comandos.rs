@@ -4,7 +4,7 @@
 //! lugar errado (o núcleo é `crates/app`, que roda em teste sem Tauri).
 
 use gpon_app::ams::{
-    BuscaAmsDto, FonteAmsDto, FonteAmsEntrada, OltAmsDto, OntAmsDto,
+    BuscaAmsDto, FonteAmsDto, FonteAmsEntrada, OltAmsDto, OntAmsDto, OntsDoNeDto,
 };
 use gpon_app::ao_vivo::{ConfigAoVivo, FonteAoVivoEntrada};
 use gpon_app::ne::{
@@ -317,6 +317,16 @@ pub fn buscar_ont_ams(
     valor: String,
 ) -> Result<BuscaAmsDto, String> {
     app.buscar_ont_ams(&fonte, ne, &criterio, &valor)
+}
+
+/// As ONUs de uma OLT (LT > PON > ONU). Uma consulta ao AMS, só quando o operador pede.
+#[tauri::command(async)]
+pub fn listar_onts_ams(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    ne: i64,
+) -> Result<OntsDoNeDto, String> {
+    app.onts_do_ne_ams(&fonte, ne)
 }
 
 #[tauri::command(async)]

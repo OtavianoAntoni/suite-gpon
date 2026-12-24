@@ -519,7 +519,45 @@ export type BuscaAms = {
 	no_teto: boolean;
 };
 
+export type OntDaOltAms = {
+	moid: string | null;
+	nome_amigavel: string | null;
+	rack: number | null;
+	subrack: number | null;
+	lt: number | null;
+	pon: number | null;
+	ont: number | null;
+	serial: string | null;
+	alias1: string | null;
+	alias2: string | null;
+	loc_id: string | null;
+};
+
+/** `nao_carregada`: a lista não permite afirmar que a PON está sem ONU. */
+export type PonAms = {
+	pon: number;
+	estado: 'com_onus' | 'sem_onu' | 'nao_carregada';
+	/** Índices em `OntsDaOltAms.onts`. */
+	onts: number[];
+};
+
+export type OntsDaOltAms = {
+	origem: 'AMS';
+	ne_id: number;
+	olt: string;
+	onts: OntDaOltAms[];
+	lts: { lt: number; pons: PonAms[] }[];
+	/** Índices das ONUs sem LT/PON. */
+	sem_posicao: number[];
+	/** LT calculada do slot do AMS (o nome não veio). */
+	lt_pelo_slot: boolean;
+	/** Bateu no teto de linhas: a lista é parcial. */
+	no_teto: boolean;
+	bytes: number;
+};
+
 export const ponteAms = {
+	ontsDaOlt: (fonte: string, ne: number) => real<OntsDaOltAms>('listar_onts_ams', { fonte, ne }),
 	fontes: () => real<FonteAms[]>('fontes_ams', {}),
 	adicionar: (entrada: FonteAmsEntrada) => real<FonteAms>('adicionar_fonte_ams', { entrada }),
 	reconectar: (id: string) => real<FonteAms>('reconectar_fonte_ams', { id }),

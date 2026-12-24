@@ -15,7 +15,7 @@
 //! - **R1:** busca de ONT só dentro de uma OLT escolhida (`neId`), salvo serial exato; as ONTs e o
 //!   FDB de um NE saem de **uma** consulta com teto, presa àquele `neId`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
@@ -579,7 +579,8 @@ pub struct BuscaAmsDto {
     pub no_teto: bool,
 }
 
-/// Uma ONT da árvore PON > ONU. `lt`/`pon` vêm do `friendlyName`; `None` = nome fora do padrão.
+/// Uma ONT da árvore PON > ONU. `lt`/`pon` vêm do `friendlyName`; sem ele, do `moid`
+/// ([`SLOTS_ANTES_DA_LT`]). `None` = nem um nem outro dá a posição.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct OntDoNeDto {
     pub moid: Option<String>,
@@ -601,8 +602,14 @@ pub struct OntsDoNeDto {
     pub origem: &'static str,
     pub ne_id: i64,
     pub olt: String,
-    /// Ordenadas por rack/subrack/LT/PON/ONT; as sem posição no fim.
+    /// Ordenadas por LT/PON/ONT; as sem posição no fim.
     pub onts: Vec<OntDoNeDto>,
+    /// Árvore LT > PON; os números de `PonAmsDto::onts` são índices em `onts`.
+    pub lts: Vec<LtAmsDto>,
+    /// Índices em `onts` das que não têm LT e PON.
+    pub sem_posicao: Vec<usize>,
+    /// Alguma LT/PON saiu do `moid` (`slotNr` − 2), não do nome.
+    pub lt_pelo_slot: bool,
     /// Bateu no teto de linhas: a árvore pode estar incompleta.
     pub no_teto: bool,
     /// Tamanho da resposta do AMS e campos do resultado (medição).
@@ -610,15 +617,90 @@ pub struct OntsDoNeDto {
     pub cabecalho: Vec<(String, String)>,
 }
 
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct LtAmsDto {
+    pub lt: u32,
+    pub pons: Vec<PonAmsDto>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct PonAmsDto {
+    pub pon: u32,
+    pub estado: EstadoPon,
+    pub onts: Vec<usize>,
+}
+
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EstadoPon {
+    ComOnus,
+    /// A lista veio inteira e nenhuma ONT dela é desta PON.
+    SemOnu,
+    /// A lista é parcial (ou há ONT sem posição): não dá para dizer que a PON está vazia.
+    NaoCarregada,
+}
+
+/// No `moid`, `slotNr` − 2 = LT e `portNr` = PON (medido em 24/12/2026 no neId 81).
+const SLOTS_ANTES_DA_LT: u32 = 2;
+/// Até que número de PON os buracos de uma LT são listados (um `portNr` absurdo não vira laço).
+const MAX_PON_PREENCHIDA: u32 = 64;
+
+/// Agrupa as ONTs (já ordenadas) por LT e PON. Entre a PON 1 e a maior que veio em cada LT, as sem
+/// ONT entram marcadas; LT que não veio não é inventada.
+fn arvore_das_onts(onts: &[OntDoNeDto], no_teto: bool) -> (Vec<LtAmsDto>, Vec<usize>) {
+    let mut grupos: BTreeMap<u32, BTreeMap<u32, Vec<usize>>> = BTreeMap::new();
+    let mut sem_posicao = Vec::new();
+    for (i, o) in onts.iter().enumerate() {
+        match (o.lt, o.pon) {
+            (Some(lt), Some(pon)) => grupos.entry(lt).or_default().entry(pon).or_default().push(i),
+            _ => sem_posicao.push(i),
+        }
+    }
+    let buraco = if no_teto || !sem_posicao.is_empty() {
+        EstadoPon::NaoCarregada
+    } else {
+        EstadoPon::SemOnu
+    };
+    let lts = grupos
+        .into_iter()
+        .map(|(lt, mut pons)| {
+            let maior = pons.keys().next_back().copied().unwrap_or(0);
+            if maior <= MAX_PON_PREENCHIDA {
+                for pon in 1..=maior {
+                    pons.entry(pon).or_default();
+                }
+            }
+            let pons = pons
+                .into_iter()
+                .map(|(pon, onts)| PonAmsDto {
+                    pon,
+                    estado: if onts.is_empty() {
+                        buraco
+                    } else {
+                        EstadoPon::ComOnus
+                    },
+                    onts,
+                })
+                .collect();
+            LtAmsDto { lt, pons }
+        })
+        .collect();
+    (lts, sem_posicao)
+}
+
 fn ont_do_ne_dto(o: OntDoNe) -> OntDoNeDto {
     let p = o.posicao;
+    let lt_do_slot = o
+        .slot_nr
+        .and_then(|s| s.checked_sub(SLOTS_ANTES_DA_LT))
+        .filter(|&lt| lt > 0);
     OntDoNeDto {
         moid: o.moid,
         nome_amigavel: o.nome_amigavel,
         rack: p.map(|p| p.rack),
         subrack: p.map(|p| p.subrack),
-        lt: p.map(|p| p.lt),
-        pon: p.map(|p| p.pon),
+        lt: p.map(|p| p.lt).or(lt_do_slot),
+        pon: p.map(|p| p.pon).or(o.port_nr),
         ont: p.map(|p| p.ont).or(o.ont_nr),
         serial: o.serial,
         alias1: o.alias1,
@@ -984,14 +1066,24 @@ impl Aplicacao {
     /// As ONTs de uma OLT, pelo inventário do AMS (árvore PON > ONU).
     pub fn onts_do_ne_ams(&self, fonte: &str, ne_id: i64) -> Result<OntsDoNeDto, String> {
         let (olt, lidas) = self.ler_ne_ams(fonte, ne_id, |s| s.listar_onts_do_ne(ne_id))?;
+        let lt_pelo_slot = lidas
+            .itens
+            .iter()
+            .any(|o| o.posicao.is_none() && o.slot_nr.is_some() && o.port_nr.is_some());
+        let mut onts: Vec<OntDoNeDto> = lidas.itens.into_iter().map(ont_do_ne_dto).collect();
+        onts.sort_by_key(|o| (o.lt.is_none() || o.pon.is_none(), o.lt, o.pon, o.ont));
+        let (lts, sem_posicao) = arvore_das_onts(&onts, lidas.no_teto);
         Ok(OntsDoNeDto {
             origem: ORIGEM,
             ne_id,
             olt,
+            onts,
+            lts,
+            sem_posicao,
+            lt_pelo_slot,
             no_teto: lidas.no_teto,
             bytes: lidas.bytes,
             cabecalho: lidas.cabecalho,
-            onts: lidas.itens.into_iter().map(ont_do_ne_dto).collect(),
         })
     }
 
@@ -1036,6 +1128,8 @@ mod testes {
         so_moid: bool,
         /// O AMS recusa o `findAgentParent`.
         sem_pai: bool,
+        /// ONTs e marca de teto que `listar_onts_do_ne` devolve no lugar das fixas.
+        onts: Option<(Vec<OntDoNe>, bool)>,
     }
 
     struct Falsa {
@@ -1127,6 +1221,14 @@ mod testes {
             self.registrar(format!("onts {ne_id}"))?;
             if self.roteiro.lock().unwrap().sem_pai {
                 return Err(Erro::Servidor("negado".into()));
+            }
+            if let Some((itens, no_teto)) = self.roteiro.lock().unwrap().onts.clone() {
+                return Ok(LeituraNe {
+                    itens,
+                    bytes: 10,
+                    no_teto,
+                    cabecalho: Vec::new(),
+                });
             }
             Ok(LeituraNe {
                 itens: vec![OntDoNe {
@@ -1299,6 +1401,109 @@ mod testes {
         r.lock().unwrap().sem_pai = true;
         assert!(app.onts_do_ne_ams("a", 9).unwrap_err().contains("negado"));
         assert_eq!(chamadas(&r), ["login a", "nes", "onts 9", "fdb 9", "onts 9"]);
+    }
+
+    /// ONT como a medida no AMS real: posição só no `moid`.
+    fn ont_do_moid(slot: Option<u32>, porta: Option<u32>, ont: u32) -> OntDoNe {
+        OntDoNe {
+            moid: Some(format!("/elementNr=149/slotNr={slot:?}/portNr={porta:?}/ontNr={ont}")),
+            nome_amigavel: None,
+            posicao: None,
+            slot_nr: slot,
+            port_nr: porta,
+            ont_nr: Some(ont),
+            serial: Some(format!("TESTE{ont:07}")),
+            alias1: None,
+            alias2: None,
+            loc_id: None,
+        }
+    }
+
+    fn arvore(nome: &str, itens: Vec<OntDoNe>, no_teto: bool) -> OntsDoNeDto {
+        let pasta = Pasta::nova(nome);
+        let (app, r) = app(&pasta, &[]);
+        app.adicionar_fonte_ams(entrada("a", "ams.lab")).unwrap();
+        r.lock().unwrap().onts = Some((itens, no_teto));
+        app.onts_do_ne_ams("a", 9).unwrap()
+    }
+
+    /// `(LT, PON, estado, ontNr das ONTs)`, na ordem da árvore.
+    fn resumo(d: &OntsDoNeDto) -> Vec<(u32, u32, EstadoPon, Vec<u32>)> {
+        d.lts
+            .iter()
+            .flat_map(|l| {
+                l.pons.iter().map(|p| {
+                    let onts = p.onts.iter().map(|&i| d.onts[i].ont.unwrap()).collect();
+                    (l.lt, p.pon, p.estado, onts)
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn onts_agrupadas_por_lt_e_pon_pelo_moid_na_ordem_natural() {
+        use EstadoPon::{ComOnus, SemOnu};
+        let d = arvore(
+            "arvore",
+            vec![
+                ont_do_moid(Some(4), Some(1), 1),
+                ont_do_moid(Some(3), Some(3), 10),
+                ont_do_moid(Some(3), Some(1), 10),
+                ont_do_moid(Some(3), Some(1), 2),
+            ],
+            false,
+        );
+        assert_eq!(
+            resumo(&d),
+            [
+                (1, 1, ComOnus, vec![2, 10]),
+                (1, 2, SemOnu, vec![]),
+                (1, 3, ComOnus, vec![10]),
+                (2, 1, ComOnus, vec![1]),
+            ]
+        );
+        assert!(d.lt_pelo_slot && !d.no_teto && d.sem_posicao.is_empty());
+    }
+
+    #[test]
+    fn no_teto_a_pon_que_nao_veio_e_nao_carregada() {
+        use EstadoPon::{ComOnus, NaoCarregada};
+        let d = arvore("teto", vec![ont_do_moid(Some(9), Some(2), 1)], true);
+        assert!(d.no_teto);
+        assert_eq!(resumo(&d), [(7, 1, NaoCarregada, vec![]), (7, 2, ComOnus, vec![1])]);
+    }
+
+    #[test]
+    fn ont_sem_slot_ou_porta_nao_some_e_impede_dizer_que_a_pon_esta_vazia() {
+        let d = arvore(
+            "sem-posicao",
+            vec![
+                ont_do_moid(None, Some(1), 4),
+                ont_do_moid(Some(3), None, 5),
+                // slotNr que não dá LT.
+                ont_do_moid(Some(2), Some(1), 6),
+                ont_do_moid(Some(3), Some(2), 7),
+            ],
+            false,
+        );
+        let fora: Vec<_> = d.sem_posicao.iter().map(|&i| d.onts[i].ont.unwrap()).collect();
+        // Sem LT antes das que têm LT e não têm porta.
+        assert_eq!(fora, [4, 6, 5]);
+        assert_eq!(d.lts[0].pons[0].estado, EstadoPon::NaoCarregada);
+        assert_eq!(serde_json::to_value(d.lts[0].pons[0].estado).unwrap(), "nao_carregada");
+    }
+
+    #[test]
+    fn porta_absurda_nao_gera_milhares_de_pons() {
+        let d = arvore("porta", vec![ont_do_moid(Some(3), Some(4_000_000), 1)], false);
+        assert_eq!(d.lts[0].pons.len(), 1);
+    }
+
+    #[test]
+    fn resposta_sem_onts_da_arvore_vazia() {
+        let d = arvore("vazia", Vec::new(), false);
+        assert!(d.onts.is_empty() && d.lts.is_empty() && d.sem_posicao.is_empty());
+        assert!(!d.lt_pelo_slot);
     }
 
     #[test]

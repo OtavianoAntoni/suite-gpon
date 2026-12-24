@@ -182,6 +182,7 @@ pub fn run() {
             comandos::reconectar_fonte_ams,
             comandos::listar_olts_ams,
             comandos::buscar_ont_ams,
+            comandos::listar_onts_ams,
             comandos::detalhar_ont_ams
         ])
         .setup(|app| {
