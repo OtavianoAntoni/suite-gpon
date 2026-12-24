@@ -10,7 +10,7 @@ depois. Os outros NEs (B/C/D) continuam só no mock.
 |---|---|
 | Cadastro de fonte real pela tela (host, OLT, usuário/senha CLI e TL1) | Escritas (`reset_onu`, `set_onu_description`, `authorize_onu`, `deauthorize_onu`) |
 | Árvore NE > Rack > Subrack > Slot > PON > ONU, sob demanda | Análise de massiva por hora de queda (o NE não informa hora de queda) |
-| PON: lista de ONUs (`list_onus` por PON), detalhe da ONU (`get_onu`), detalhe da OLT | Busca global por SN/ALIAS (`find_onu_by_sn`), export de inventário |
+| PON: lista de ONUs (`list_onus` por PON), detalhe da ONU (`get_onu`), detalhe da OLT | Busca por ALIAS/descrição no NE (alias vive no AMS), export de inventário |
 | Alarmes (`list_alarms`) | `list_services` / `get_performance` / histórico de registro / tarefas / backup (sem comando medido — a tela diz o motivo; ver `docs/MEDICAO-PENDENTE-A.md`) |
 | Óptica da ONU (`get_onu_optical`, 24/12) e `get_profile` (mesma fonte de `list_profiles`) | Remoção de fixture embutida (as ao vivo e AMS já podem ser removidas) |
 | Teste de login no cadastro + "reconectar" | |
@@ -60,7 +60,9 @@ depois. Os outros NEs (B/C/D) continuam só no mock.
 | `list_profiles` | CLI 23 | `info configure qos profiles bandwidth|shaper flat` | medido 23/12 |
 | `get_profile` | CLI 23 | mesma fonte, filtrada pelo nome exato (24/12; sem comando novo) | fixture + teste `get_profile_acha_pelo_nome_exato_ou_diz_que_nao_achou` |
 | `get_onu_optical` | CLI 23 | `show equipment ont optics <rack>/<shelf>/<slot>/<pon>/<ont> xml` | medido 23/12; ligado em 24/12 (contrato, transporte, app, tela); XML sem `instance` = `FalhaDoNe` |
-| `find_onu_by_sn`, `export_inventory`, `get_onu_auth_mode` | — | `NaoSuportado` | exigiria varrer PONs (R1) / `AUTHTYPE` é da PON |
+| `find_onu_by_sn` (critério SN) | CLI 23 | `show equipment ont index sn:<FABR:serial>` **+** `show equipment ont status pon <pon> xml` do AID achado (2 comandos, 1 PON) | medido 24/12; `index count : N`; alias/vlan seguem `NaoSuportado` |
+| dados operacionais da ONT | CLI 23 | `show equipment ont operational-data <AID>` (`down-reason`, `last-restart-reason`, distância crua, flags) | medido 24/12; preenche `motivo_queda` |
+| `export_inventory`, `get_onu_auth_mode` | — | `NaoSuportado` | export exigiria varrer PONs (R1) / `AUTHTYPE` é da PON |
 | 4 escritas | — | `NaoSuportado` + recusa explícita | playbook documentado, nunca executado |
 
 Id da ONU no adaptador A ao vivo: `ont-<rack>-<shelf>-<slot>-<pon>-<ont>` (o mesmo do CLI; o TL1

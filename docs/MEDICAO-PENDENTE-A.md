@@ -28,19 +28,26 @@ exatamente o que a R1 proíbe: sempre com AID completo (`1/1/5/16/5`) ou `sn:<se
 "GEM-based"/`tc-layer`; `qos profiles`, `qos interface`, `qos bandwidth-profile` e `qos tc-to-qmap` não foram
 abertos.
 
-## 2. O que ainda precisa de **uma execução real** (não é ajuda; pede autorização nova)
+## 2. O que foi executado (24/12, autorizado) e o que ainda falta
 
-A ajuda dá o nome; **não** dá o formato da saída, o custo nem os argumentos depois do AID. Um comando por
-família, um AID completo, uma sessão por vez:
+**Executado e medido** (1 login, 1 sessão, 76 s, sem `SARB`; AID `1/1/1/1/9`, serial com prefixo `ALCL:`):
 
-| Operação | Comando a executar (uma vez, 1 alvo) | Risco |
+| Comando | Saída |
+|---|---|
+| `show equipment ont index sn:ALCL:<serial>` | tabela `ont-search-string \| ont-idx`, `index count : 1` → **busca por SN no NE funciona** (implementada: §DECISOES 24/12 (4)) |
+| `show equipment ont interface <AID> detail` | inventário da ONT (`eqpt-ver-num`, `sw-ver-act/psv`, `num-tconts 32`, `num-trf-sched`, `num-prio-queues`, `sernum`, `act-ont-type hgu`); **sem VLAN/GEM/perfil** |
+| `info configure equipment ont interface <AID> flat` | nó de config (`desc1`/`desc2` = nome do cliente, `admin-state`, `sernum`, `fec-up`, `planned-us-rate`); sem VLAN/GEM/T-CONT |
+| `show equipment ont operational-data <AID>` | `down-reason = dying-gasp`, `last-restart-reason`, `ont-olt distance = 1.8` (unidade não provada), flags; **sem data/hora** |
+| `show software-mngt upload-download` | **um registro de estado** (`download-success`, `upload-fail` / `authentication-failed`, `disk-space`/`free-space` sem unidade) — não é lista de tarefas |
+
+**Ainda falta medir** (cada um precisa de autorização nova):
+
+| Operação | Comando candidato (a confirmar com `?` antes) | O que falta saber |
 |---|---|---|
-| `find_onu_by_sn` | `show equipment ont index sn:<serial de uma ONT conhecida>` | baixo; confirmar se devolve 1 AID |
-| `list_services` | `show equipment ont interface 1/1/1/1/5 detail` (ou `xml`) | baixo (saída média; medir tamanho) |
-| `list_services` (config) | `info configure equipment ont interface 1/1/1/1/5 flat` | baixo |
-| `get_performance` | `show equipment ont tc-layer ont-side 1/1/1/1/5` (nome exato a confirmar com `?` depois do AID) | baixo |
-| `list_tasks` / `download_backup` (leitura) | `show software-mngt upload-download`, `show software-mngt upgrade-status`, `show software-mngt database first` | médio: escopo provável NE inteiro — medir tamanho da saída |
-| `list_onu_register_history` | `show equipment ont operational-data 1/1/1/1/5` | baixo |
+| `get_performance` | `show equipment ont tc-layer ont-side current-interval ?` → depois com o AID | posição do AID e contadores disponíveis |
+| `list_services` | `info configure bridge … <AID>` / `info configure qos interface … <AID>` / `show equipment ont tc-layer ont-side …` | onde VLAN/GEM/T-CONT/perfil aparecem para uma ONT |
+| `list_onu_register_history` | — | o NE **não** informa data/hora de queda (`operational-data` só dá o motivo) ⇒ massiva por hora de queda continua bloqueada por fonte de dado |
+| `download_backup` | `admin software-mngt database upload` (ação) | é escrita e depende de servidor FTP/SFTP configurado; fora da v1 |
 
 `admin software-mngt database upload` é **ação/escrita** — continua fora (depende de servidor FTP/SFTP
 configurado e de decisão do dono; ver playbook).
