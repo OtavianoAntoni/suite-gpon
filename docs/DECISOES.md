@@ -470,3 +470,28 @@ terceiro; ver relatório).
 
 Evidência local: `suite-gpon-evidence/cli-help-20261224/INDEX.md`,
 `suite-gpon-evidence/ams-licencas-20261224/INDEX.md`.
+
+---
+
+## 2026-12-24 (4) — busca de ONT por serial **no NE** e dados operacionais da ONT
+
+Depois de medir os comandos reais (autorizados pelo dono em 24/12; 1 login, 1 sessão, 76 s, sem `SARB`),
+o que a medição provou virou código.
+
+| O que | Como ficou |
+|---|---|
+| `find_onu_by_sn` (critério SN) | `show equipment ont index sn:<FABR:serial>` (tabela `ont-search-string \| ont-idx`, `index count : N`). O NE exige o **prefixo do fabricante** (`ALCL:`); serial só com 8 hex ganha `ALCL:` uma vez, forma inválida/vazia não chega ao socket. Com o AID achado, a ONU é lida pela listagem já medida da **PON desse AID** — 2 comandos, 1 PON e 1 AID completos, sem varredura. `Alias`/`Vlan` no NE seguem `NaoSuportado` (alias/descrição mora no AMS) |
+| resultado parcial | se a PON não trouxer o AID, devolve `CanonicalResult::OnuParcial { onu, aviso }` em vez de inventar dado |
+| dados operacionais | `CanonicalCmd::GetOnuOperationalData` → `CanonicalResult::Operational` com os campos que o NE imprime: `loss-of-signal/of-ack/of-gem`, `ont-disabled`, `ont-inactive`, `dying-gasp`, `ont-olt distance`, `tod-sync`, `last-restart-reason`, `down-reason`. `OnuDto.motivo_queda` passa a ser preenchido (`dying-gasp`) |
+| tela | bloco de dados operacionais no detalhe da ONU; **busca por SN habilitada** em fonte ao vivo (antes desabilitada); alias continua explicando que vem do AMS |
+| fixtures | `ont_index_sn.txt` e `ont_operational_data.txt` com serial **sintético**, sem nome de cliente e com as linhas de alarme/evento sintéticas (o NE mistura essas linhas na saída — o parser as descarta) |
+
+**O que a medição NÃO deu:** `operational-data` não traz data/hora (só o motivo) → a massiva por hora de queda
+segue bloqueada; a **unidade** de `ont-olt distance` (valor `1.8`) não foi provada — aparece cru; `tc-layer`
+(contadores PM) não foi executado (a posição do AID exige `current-interval`/`previous-interval` antes);
+`show software-mngt upload-download` é um registro de estado (e mostrou `upload-fail` /
+`authentication-failed`), não lista de tarefas; `interface detail` e `info configure … flat` não trazem
+VLAN/GEM/T-CONT (serviço da ONT fica nos nós de bridge/qos, não medidos).
+
+**Prova:** `gpon-nokia-cli` 22 → **32**, `gpon-transport` 33 → **34**, `gpon-app` 52 → **53**, `mock-ne-nokia`
+6+58, `npm run check` 0/0, `npm run build` ok, `cargo check -p suite-gpon --tests` ok.
