@@ -30,6 +30,7 @@
 		type ModuloInfo,
 		type Onu,
 		type Operacao,
+		type OperacionalDto,
 		type OpticaDto,
 		type Olt,
 		type OltDetalhe,
@@ -150,6 +151,17 @@
 	let termo = $state('');
 	let busca = $state<Busca | null>(null);
 	let erroBusca = $state<string | null>(null);
+	/** No NE ao vivo só a busca por SN tem comando medido. */
+	let buscaIndisponivel = $derived(aoVivo && criterio !== 'sn');
+	let dicaBusca = $derived(
+		!aoVivo
+			? 'Find by…'
+			: criterio === 'sn'
+				? 'SN completo (ex.: ALCL:0000AAAA)'
+				: criterio === 'alias'
+					? 'alias/descrição vem do AMS'
+					: 'VLAN indisponível no NE ao vivo'
+	);
 
 	let alarmes = $state<Alarme[]>([]);
 	/** Módulo da fonte que devolveu os alarmes em tela (a fonte selecionada pode mudar depois). */
@@ -198,6 +210,33 @@
 			registrar(`óptica de ${onu}: ${motivoDe(e)}`, 'erro');
 		}
 	}
+
+	let operacional = $state<{ chave: string; lendo: boolean; dto?: OperacionalDto; erro?: string } | null>(
+		null
+	);
+	/** Só a resposta do último pedido vale. */
+	let pedidoOperacional = 0;
+
+	/** Dados operacionais da ONU aberta. Comando no NE: mesma regra da óptica (nada de `$effect`). */
+	async function lerOperacional() {
+		if (!ponte || !fonteSel || !onuSel) return;
+		const fonte = fonteSel.id;
+		const onu = onuSel.id;
+		const chave = `${fonte}|${onu}`;
+		if (operacional?.chave === chave && operacional.lendo) return;
+		const meu = ++pedidoOperacional;
+		operacional = { chave, lendo: true };
+		try {
+			const dto = await ponte.operacional(fonte, onu);
+			if (meu === pedidoOperacional) operacional = { chave, lendo: false, dto };
+		} catch (e) {
+			if (meu !== pedidoOperacional) return;
+			operacional = { chave, lendo: false, erro: motivoDe(e) };
+			registrar(`dados operacionais de ${onu}: ${motivoDe(e)}`, 'erro');
+		}
+	}
+
+	const simNao = (v: boolean | null) => (v === null ? 'não informado' : v ? 'sim' : 'não');
 
 	async function verPerfil(kind: string, nome: string) {
 		if (!ponte || !fonteSel) return;
@@ -555,6 +594,7 @@
 		area = 'inventario';
 		vista = 'fonte';
 		void lerOptica();
+		void lerOperacional();
 	}
 
 	/**
@@ -567,13 +607,14 @@
 		try {
 			onuSel = await ponte.detalheOnu(fonteSel.id, id);
 			void lerOptica();
+			void lerOperacional();
 		} catch (e) {
 			registrar(`abrir ONU ${id}: ${e}`, 'erro');
 		}
 	}
 
 	async function procurar() {
-		if (!ponte || !fonteSel) return;
+		if (!ponte || !fonteSel || buscaIndisponivel) return;
 		erroBusca = null;
 		busca = null;
 		try {
@@ -835,6 +876,8 @@
 		modoAutenticacao = null;
 		pedidoOptica++;
 		optica = null;
+		pedidoOperacional++;
+		operacional = null;
 		previa = null;
 		confirmacao = null;
 		erroEscrita = null;
@@ -943,7 +986,7 @@
 
 		<form class="find" onsubmit={(e) => (e.preventDefault(), procurar())}>
 			<label class="oculto" for="find-criterio">Critério de busca</label>
-			<select id="find-criterio" bind:value={criterio} disabled={aoVivo}>
+			<select id="find-criterio" bind:value={criterio}>
 				<option value="sn">SN</option>
 				<option value="alias">ALIAS</option>
 				<option value="vlan">VLAN</option>
@@ -952,15 +995,15 @@
 			<input
 				id="find-termo"
 				bind:value={termo}
-				placeholder={aoVivo ? 'busca global indisponível no NE ao vivo (v1)' : 'Find by…'}
+				placeholder={dicaBusca}
 				autocomplete="off"
-				disabled={aoVivo}
+				disabled={buscaIndisponivel}
 			/>
 			<button
 				type="submit"
-				disabled={!termo.trim() || aoVivo}
-				title={aoVivo
-					? 'no NE ao vivo a busca por SN/ALIAS não tem comando único (exigiria varrer PONs — R1)'
+				disabled={!termo.trim() || buscaIndisponivel}
+				title={buscaIndisponivel
+					? 'no NE ao vivo só a busca por SN tem comando medido; alias/descrição vem do AMS'
 					: undefined}>buscar</button
 			>
 		</form>
@@ -1612,7 +1655,14 @@
 							<div><dt>descrição</dt><dd>{onuSel.descricao || '—'}</dd></div>
 							<div><dt>Last Down Time</dt><dd>{onuSel.ultima_queda ?? 'não informado'}</dd></div>
 							<div><dt>Last Up Time</dt><dd>{onuSel.ultimo_up ?? 'não informado'}</dd></div>
-							<div><dt>Motivo da queda</dt><dd>{onuSel.motivo_queda ?? 'não informado'}</dd></div>
+							<div>
+								<dt>Motivo da queda</dt>
+								<dd>
+									{onuSel.motivo_queda ??
+										(operacional?.chave === chaveAuth ? operacional.dto?.down_reason : null) ??
+										'não informado'}
+								</dd>
+							</div>
 							<div>
 								<dt>modo de autenticação</dt>
 								<dd>
@@ -1635,6 +1685,34 @@
 							contrato da Fase 1 — dependem de operação de Fase 2 (perfis aplicados na ONU e tabela
 							MAC). A tela não inventa esses campos.
 						</p>
+
+						<h2 class="secao">Dados operacionais</h2>
+						{@render origem(fonteSel?.modulo, 'get_onu')}
+						{#if operacional?.chave !== chaveAuth}
+							<button class="link" onclick={lerOperacional}>ler dados operacionais</button>
+						{:else if operacional.lendo}
+							<p class="vazio">lendo dados operacionais…</p>
+						{:else if operacional.dto}
+							{@const d = operacional.dto}
+							<dl class="campos">
+								<div><dt>Loss of signal</dt><dd>{simNao(d.loss_of_signal)}</dd></div>
+								<div><dt>Loss of ack</dt><dd>{simNao(d.loss_of_ack)}</dd></div>
+								<div><dt>Loss of GEM</dt><dd>{simNao(d.loss_of_gem)}</dd></div>
+								<div><dt>ONT disabled</dt><dd>{simNao(d.ont_disabled)}</dd></div>
+								<div><dt>ONT inactive</dt><dd>{simNao(d.ont_inactive)}</dd></div>
+								<div><dt>Dying gasp</dt><dd>{simNao(d.dying_gasp)}</dd></div>
+								<div><dt>ont-olt distance (valor do NE)</dt><dd>{d.distance ?? 'não informado'}</dd></div>
+								<div><dt>TOD sync</dt><dd>{simNao(d.tod_sync)}</dd></div>
+								<div><dt>Last restart reason</dt><dd>{d.last_restart_reason ?? 'não informado'}</dd></div>
+								<div><dt>Down reason</dt><dd>{d.down_reason ?? 'não informado'}</dd></div>
+							</dl>
+							<button class="link" onclick={lerOperacional}>ler de novo</button>
+						{:else}
+							<p class="erro-linha" role="alert">
+								não foi possível ler os dados operacionais: {operacional.erro}
+							</p>
+							<button class="link" onclick={lerOperacional}>tentar de novo</button>
+						{/if}
 
 						<h2 class="secao">Óptica</h2>
 						{@render origem(fonteSel?.modulo, 'get_onu_optical')}

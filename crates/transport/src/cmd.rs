@@ -244,6 +244,11 @@ pub enum CanonicalCmd {
     GetOnuOptical {
         onu: OnuId,
     },
+    /// Dados operacionais de **uma** ONT. A §1.3 não tem operação própria para isso: é parte do
+    /// detalhe da ONU, então usa o id `get_onu` (nº 8).
+    GetOnuOperationalData {
+        onu: OnuId,
+    },
     /// Um perfil pelo nome exato (§1.3 nº 13).
     GetProfile {
         source: SourceId,
@@ -284,7 +289,7 @@ impl CanonicalCmd {
             Self::ListOnus { .. } => "list_onus",
             // A operação canônica continua sendo a §1.3; o critério é parâmetro (§7.4/§7.5).
             Self::BuscarOnu { .. } => "find_onu_by_sn",
-            Self::GetOnu { .. } => "get_onu",
+            Self::GetOnu { .. } | Self::GetOnuOperationalData { .. } => "get_onu",
             Self::GetOnuAuthMode { .. } => "get_onu_auth_mode",
             Self::ListProfiles { .. } => "list_profiles",
             Self::ListAlarms { .. } => "list_alarms",
@@ -354,6 +359,7 @@ mod tests {
     fn optica_e_perfil_usam_o_id_canonico_do_dominio() {
         let casos = [
             (CanonicalCmd::GetOnuOptical { onu: OnuId::novo("ont-1-1-5-16-5") }, "get_onu_optical"),
+            (CanonicalCmd::GetOnuOperationalData { onu: OnuId::novo("ont-1-1-1-1-9") }, "get_onu"),
             (
                 CanonicalCmd::GetProfile {
                     source: SourceId::novo("f"),

@@ -9,7 +9,7 @@ use gpon_app::ams::{
 use gpon_app::ao_vivo::{ConfigAoVivo, FonteAoVivoEntrada};
 use gpon_app::ne::{
     self, Aplicacao, AlarmeDto, AuditoriaDto, BuscaDto, CofreDto, ConectividadeDto, ConfirmacaoDto,
-    FonteDto, InventarioDto, MassivaDto, ModoAuthDto, OltDetalheDto, OltDto, OnuDto, OpticaDto,
+    FonteDto, InventarioDto, MassivaDto, ModoAuthDto, OltDetalheDto, OltDto, OnuDto, OperacionalDto, OpticaDto,
     PaginaOnusDto, PedidoEntrada, PerfilDto, PonDto, PreviaDto,
 };
 use gpon_transport::OrdemOnu;
@@ -146,6 +146,16 @@ pub fn optica_onu(
     onu: String,
 ) -> Result<OpticaDto, String> {
     ne::optica_de(&*app, &fonte, &onu)
+}
+
+/// Dados operacionais de uma ONU. `async` pelo mesmo motivo da óptica: é leitura no NE.
+#[tauri::command(async)]
+pub fn operacional_onu(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    onu: String,
+) -> Result<OperacionalDto, String> {
+    ne::operacional_de(&*app, &fonte, &onu)
 }
 
 /// `get_onu_auth_mode` — modo de autenticação da ONU.

@@ -4,6 +4,7 @@
 //! Formato `xml` de `show equipment ont status pon … xml` / `show equipment ont optics … xml`
 //! e as tabelas de `show equipment slot` / `info configure qos profiles … flat`.
 
+use gpon_transport::result::OperationalData;
 use gpon_transport::ProfileKind;
 
 /// Uma linha de `<instance>` do `show equipment ont status pon … xml`.
@@ -156,6 +157,106 @@ pub fn parse_optics_xml(xml: &str) -> Result<Option<OnuOptica>, ErroParse> {
     }))
 }
 
+/// Valor da linha `<rotulo> : N`. Sem ela a saída não é a tabela inteira (erro do NE ou corte).
+fn contagem(texto: &str, rotulo: &str) -> Result<usize, ErroParse> {
+    texto
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix(rotulo))
+        .find_map(|r| r.trim().strip_prefix(':')?.split_whitespace().next()?.parse().ok())
+        .ok_or_else(|| ErroParse(format!("saida sem a linha `{rotulo} : N`")))
+}
+
+/// `show equipment ont index sn:<serial>` → os `ont-idx` daquele serial (vazio = não achou).
+///
+/// As mensagens assíncronas do NE (`26/12/24 11:10:26 … alarm occurred …`) que caem no meio da
+/// saída não começam com `sn:` e ficam de fora.
+pub fn parse_ont_index(texto: &str, serial: &str) -> Result<Vec<String>, ErroParse> {
+    let total = contagem(texto, "index count")?;
+    let procurado = format!("sn:{serial}");
+    let achados: Vec<String> = texto
+        .lines()
+        .filter_map(|l| {
+            let l = l.replace('|', " ");
+            let mut colunas = l.split_whitespace();
+            let chave = colunas.next()?;
+            let idx = colunas.next()?;
+            chave.eq_ignore_ascii_case(&procurado).then(|| idx.to_string())
+        })
+        .collect();
+    if achados.len() != total {
+        return Err(ErroParse(format!(
+            "index count = {total}, mas {} linha(s) do serial foram lidas",
+            achados.len()
+        )));
+    }
+    Ok(achados)
+}
+
+const COLUNAS_OPERACIONAIS: usize = 11;
+
+/// Recorta a linha pelas larguras da régua `-----+----+…` (serve quando há coluna vazia).
+fn colunas_pela_regua<'a>(texto: &str, linha: &'a str) -> Option<Vec<&'a str>> {
+    let regua = texto
+        .lines()
+        .map(str::trim_end)
+        .find(|l| l.contains('+') && l.chars().all(|c| c == '-' || c == '+'))?;
+    let larguras: Vec<usize> = regua.split('+').map(str::len).collect();
+    if larguras.len() != COLUNAS_OPERACIONAIS {
+        return None;
+    }
+    let mut inicio = 0;
+    let mut out = Vec::with_capacity(larguras.len());
+    for (i, largura) in larguras.iter().enumerate() {
+        let fim = if i + 1 == larguras.len() {
+            linha.len()
+        } else {
+            (inicio + largura + 1).min(linha.len())
+        };
+        out.push(linha.get(inicio.min(linha.len())..fim)?.trim());
+        inicio += largura + 1;
+    }
+    Some(out)
+}
+
+/// `show equipment ont operational-data <aid>` → a linha daquele AID (`None` = count 0).
+pub fn parse_operational_data(
+    texto: &str,
+    aid: &str,
+) -> Result<Option<OperationalData>, ErroParse> {
+    if contagem(texto, "operational-data count")? == 0 {
+        return Ok(None);
+    }
+    let linha = texto
+        .lines()
+        .find(|l| l.split_whitespace().next() == Some(aid))
+        .ok_or_else(|| ErroParse(format!("tabela sem a linha da ONT {aid}")))?
+        .replace('|', " ");
+    let mut col: Vec<&str> = linha.split_whitespace().collect();
+    if col.len() != COLUNAS_OPERACIONAIS {
+        col = colunas_pela_regua(texto, &linha).ok_or_else(|| {
+            ErroParse(format!("linha da ONT {aid} sem as {COLUNAS_OPERACIONAIS} colunas"))
+        })?;
+    }
+    let sim = |i: usize, nome: &str| match col[i] {
+        "yes" => Ok(true),
+        "no" => Ok(false),
+        v => Err(ErroParse(format!("coluna {nome} não é yes/no: {v:?}"))),
+    };
+    let cru = |i: usize| (!col[i].is_empty()).then(|| col[i].to_string());
+    Ok(Some(OperationalData {
+        loss_of_signal: sim(1, "loss-of-signal")?,
+        loss_of_ack: sim(2, "loss-of-ack")?,
+        loss_of_gem: sim(3, "loss-of-gem")?,
+        ont_disabled: sim(4, "ont disabled")?,
+        ont_inactive: sim(5, "inactive")?,
+        dying_gasp: sim(6, "dying gasp")?,
+        distance: cru(7),
+        tod_sync: sim(8, "tod sync")?,
+        last_restart_reason: cru(9),
+        down_reason: cru(10),
+    }))
+}
+
 /// `show equipment slot` (tabela de slots/cards). Colunas separadas por espaço:
 /// `slot | actual-type | enabled | error-status | availability | restrt-cnt`.
 pub fn parse_slots(texto: &str) -> Vec<Slot> {
@@ -293,5 +394,71 @@ mod tests {
     fn texto_que_nao_e_xml_e_recusado() {
         assert!(parse_onts_xml("ERROR: comando invalido").is_err());
         assert!(parse_optics_xml("nada").is_err());
+    }
+
+    const INDICE: &str = include_str!("../fixtures/ont_index_sn.txt");
+    const OPERACIONAL: &str = include_str!("../fixtures/ont_operational_data.txt");
+
+    #[test]
+    fn indice_por_serial_ignora_alarme_e_evento_no_meio() {
+        assert!(INDICE.contains("alarm occurred") && INDICE.contains("event occurred"));
+        assert_eq!(parse_ont_index(INDICE, "ALCL:0000AAAA").unwrap(), ["1/1/1/1/9"]);
+    }
+
+    #[test]
+    fn indice_sem_resultado_e_vazio_e_saida_cortada_e_erro() {
+        let zero = "index table\nont-search-string |ont-idx\n------+------\n\
+                    26/12/24 11:10:26 major alarm occurred for ip-addr 10.0.0.99\n\
+                    ------\nindex count : 0\n";
+        assert!(parse_ont_index(zero, "ALCL:0000AAAA").unwrap().is_empty());
+        assert!(parse_ont_index("Error : invalid token", "ALCL:0000AAAA").is_err());
+        // o NE disse 1, mas a linha lida é de outro serial: não vira "não achei"
+        assert!(parse_ont_index(INDICE, "ALCL:0000BBBB").is_err());
+    }
+
+    #[test]
+    fn operational_data_le_todas_as_colunas() {
+        let d = parse_operational_data(OPERACIONAL, "1/1/1/1/9").unwrap().expect("1 linha");
+        assert_eq!(
+            d,
+            OperationalData {
+                loss_of_signal: false,
+                loss_of_ack: false,
+                loss_of_gem: false,
+                ont_disabled: false,
+                ont_inactive: false,
+                dying_gasp: false,
+                distance: Some("1.8".into()),
+                tod_sync: false,
+                last_restart_reason: Some("unspecified-other".into()),
+                down_reason: Some("dying-gasp".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn operational_data_cada_coluna_no_seu_campo_e_coluna_vazia_vira_none() {
+        let sim = OPERACIONAL.replace(
+            "1/1/1/1/9      no      no     no     no       no       no ",
+            "1/1/1/1/9      yes     no     yes    no       yes      no ",
+        );
+        let d = parse_operational_data(&sim, "1/1/1/1/9").unwrap().unwrap();
+        assert_eq!(
+            (d.loss_of_signal, d.loss_of_ack, d.loss_of_gem, d.ont_disabled, d.ont_inactive),
+            (true, false, true, false, true)
+        );
+        let vazio = OPERACIONAL.replace("unspecified-other      dying-gasp", "                       dying-gasp");
+        let d = parse_operational_data(&vazio, "1/1/1/1/9").unwrap().unwrap();
+        assert_eq!((d.last_restart_reason, d.down_reason.as_deref()), (None, Some("dying-gasp")));
+    }
+
+    #[test]
+    fn operational_data_de_outra_ont_ou_texto_de_erro_nao_passa() {
+        assert!(parse_operational_data(OPERACIONAL, "1/1/1/1/8").is_err());
+        assert!(parse_operational_data("Error : instance does not exist", "1/1/1/1/9").is_err());
+        assert_eq!(
+            parse_operational_data("operational-data count : 0\n", "1/1/1/1/9").unwrap(),
+            None
+        );
     }
 }

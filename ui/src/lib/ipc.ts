@@ -277,6 +277,23 @@ export type OpticaDto = {
 	modulo: string;
 };
 
+/** Dados operacionais da ONT. `null` = o NE não informou; não há data de queda. */
+export type OperacionalDto = {
+	onu: string;
+	loss_of_signal: boolean | null;
+	loss_of_ack: boolean | null;
+	loss_of_gem: boolean | null;
+	ont_disabled: boolean | null;
+	ont_inactive: boolean | null;
+	dying_gasp: boolean | null;
+	/** Texto cru do NE (`ont-olt distance`); unidade não provada. */
+	distance: string | null;
+	tod_sync: boolean | null;
+	last_restart_reason: string | null;
+	down_reason: string | null;
+	modulo: string;
+};
+
 /** Cadastro de fonte ao vivo como está em disco — **sem segredo**. Preenche o "editar". */
 export type ConfigFonteAoVivo = {
 	id: string;
@@ -351,6 +368,8 @@ export type Ponte = {
 	exportarInventario(fonte: string): Promise<InventarioDto>;
 	/** `get_onu_optical`: uma leitura no NE por chamada. */
 	optica(fonte: string, onu: string): Promise<OpticaDto>;
+	/** Dados operacionais da ONT: uma leitura no NE por chamada. */
+	operacional(fonte: string, onu: string): Promise<OperacionalDto>;
 	/** `get_profile`: um perfil pelo tipo e nome exato. */
 	perfil(fonte: string, kind: string, nome: string): Promise<PerfilDto>;
 	/** Cadastro salvo (sem senha) de uma fonte ao vivo. */
@@ -404,6 +423,7 @@ export const ponte: Ponte = {
 	modoAuth: (fonte, onu) => real<ModoAuthDto>('modo_auth_onu', { fonte, onu }),
 	exportarInventario: (fonte) => real<InventarioDto>('exportar_inventario', { fonte }),
 	optica: (fonte, onu) => real<OpticaDto>('optica_onu', { fonte, onu }),
+	operacional: (fonte, onu) => real<OperacionalDto>('operacional_onu', { fonte, onu }),
 	perfil: (fonte, kind, nome) => real<PerfilDto>('perfil', { fonte, kind, nome }),
 	configFonteAoVivo: (id) => real<ConfigFonteAoVivo>('config_fonte_ao_vivo', { id }),
 	removerFonteAoVivo: (id) => real<void>('remover_fonte_ao_vivo', { id }),

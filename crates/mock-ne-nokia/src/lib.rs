@@ -11,7 +11,8 @@
 use gpon_domain::ops::Module;
 use gpon_transport::testing::InMemoryTransport;
 use gpon_transport::{
-    Alarm, Olt, OltId, Onu, OnuEstado, OnuId, OpticaOnu, PonPort, PonRef, Profile, ProfileKind,
+    result::OperationalData, Alarm, Olt, OltId, Onu, OnuEstado, OnuId, OpticaOnu, PonPort,
+    PonRef, Profile, ProfileKind,
     Severidade, Source, SourceId, Tecnologia,
 };
 use std::collections::BTreeMap;
@@ -371,9 +372,33 @@ impl Fixture {
                     t.opticas.push((onu, o));
                 }
 
+                "operacional" => {
+                    let onu = OnuId::novo(exigir(&c, "onu", &nome_arq, n)?);
+                    let sim = |chave: &str| match exigir(&c, chave, &nome_arq, n)? {
+                        "yes" => Ok(true),
+                        "no" => Ok(false),
+                        v => Err(erro(format!("campo {chave} não é yes/no: {v:?}"))),
+                    };
+                    let texto =
+                        |chave| campo(&c, chave).filter(|s| !s.is_empty()).map(str::to_string);
+                    let d = OperationalData {
+                        loss_of_signal: sim("los")?,
+                        loss_of_ack: sim("ack")?,
+                        loss_of_gem: sim("gem")?,
+                        ont_disabled: sim("disabled")?,
+                        ont_inactive: sim("inactive")?,
+                        dying_gasp: sim("gasp")?,
+                        distance: texto("distancia"),
+                        tod_sync: sim("tod")?,
+                        last_restart_reason: texto("restart"),
+                        down_reason: texto("down"),
+                    };
+                    t.operacionais.push((onu, d));
+                }
+
                 outro => {
                     return Err(erro(format!(
-                        "tipo de registro desconhecido: {outro:?} (esperado fonte|olt|pon|onu|perfil|alarme|optica)"
+                        "tipo de registro desconhecido: {outro:?} (esperado fonte|olt|pon|onu|perfil|alarme|optica|operacional)"
                     )))
                 }
             }

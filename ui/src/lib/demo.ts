@@ -11,6 +11,7 @@ import type {
 	Cluster,
 	ConectividadeDto,
 	ConfigFonteAoVivo,
+	OperacionalDto,
 	OpticaDto,
 	Confirmacao,
 	Fonte,
@@ -303,6 +304,24 @@ export const ponteDemo: Ponte = {
 			tensao_v: no_ar ? 3.28 : null,
 			laser_bias: no_ar ? 12500 : null,
 			olt_rx_dbm: no_ar ? -23.1 : null,
+			modulo: FONTE.modulo
+		};
+	},
+	async operacional(_fonte, onu): Promise<OperacionalDto> {
+		const achada = ONUS.find((o) => o.id === onu);
+		if (!achada) throw new Error(`dados operacionais: ONU ${onu} não existe na demonstração`);
+		return {
+			onu,
+			loss_of_signal: achada.estado.toLowerCase() === 'los',
+			loss_of_ack: false,
+			loss_of_gem: false,
+			ont_disabled: false,
+			ont_inactive: false,
+			dying_gasp: false,
+			distance: null,
+			tod_sync: false,
+			last_restart_reason: null,
+			down_reason: achada.motivo_queda,
 			modulo: FONTE.modulo
 		};
 	},

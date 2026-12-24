@@ -38,6 +38,11 @@ onu|id=ont-1-1-1-1-128|olt=olt-7360-1|rack=1|subrack=1|slot=1|porta=1|sn=HWTC:00
 #   optica|onu=..|ont_idx=..|rx=..|tx=..|temp=..|volt=..|bias=..|olt_rx=..
 optica|onu=ont-1-1-1-1-5|ont_idx=1/1/1/1/5|rx=-24.560|tx=2.344|temp=63.898|volt=3.32|bias=13098.0|olt_rx=-29.2
 
+# Dados operacionais medidos em 24/12 (`show equipment ont operational-data 1/1/1/1/9`).
+# `distancia` é o valor cru do NE (unidade não provada).
+#   operacional|onu=..|los=..|ack=..|gem=..|disabled=..|inactive=..|gasp=..|distancia=..|tod=..|restart=..|down=..
+operacional|onu=ont-1-1-1-1-9|los=no|ack=no|gem=no|disabled=no|inactive=no|gasp=no|distancia=1.8|tod=no|restart=unspecified-other|down=dying-gasp
+
 # Perfis de banda medidos no NE (up = bandwidth/DBA; down = shaper/line)
 perfil|nome=HSI_1M_UP|kind=bandwidth|versao=1
 perfil|nome=HSI_10M_UP|kind=bandwidth|versao=1

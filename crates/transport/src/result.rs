@@ -190,6 +190,27 @@ pub struct OpticaOnu {
     pub olt_rx_dbm: Option<f32>,
 }
 
+/// Dados operacionais de uma ONT — as colunas medidas no
+/// `show equipment ont operational-data <AID>` (7360, 24/12/2026). O NE não informa **quando**
+/// a ONT caiu: não há data aqui. `None` = o NE deixou a coluna vazia.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationalData {
+    pub loss_of_signal: bool,
+    pub loss_of_ack: bool,
+    pub loss_of_gem: bool,
+    pub ont_disabled: bool,
+    pub ont_inactive: bool,
+    pub dying_gasp: bool,
+    /// Coluna `ont-olt distance`, texto cru do NE (ex.: `1.8`). **A unidade não foi provada**
+    /// (o status por PON mostra metros, 1500–2900): não converter nem rotular.
+    pub distance: Option<String>,
+    pub tod_sync: bool,
+    /// Texto cru do NE (ex.: `unspecified-other`).
+    pub last_restart_reason: Option<String>,
+    /// Texto cru do NE (ex.: `dying-gasp`).
+    pub down_reason: Option<String>,
+}
+
 /// Resultado de um `exec` — sempre tipado, nunca um blob de texto.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanonicalResult {
@@ -200,6 +221,9 @@ pub enum CanonicalResult {
     PonPorts(Vec<PonPort>),
     Onus { itens: Vec<Onu>, total: usize },
     Onu(Onu),
+    /// ONU achada, mas com dados incompletos; `aviso` diz o que faltou (nada é inventado).
+    OnuParcial { onu: Onu, aviso: String },
+    Operational(OperationalData),
     AuthMode(AuthMode),
     Profiles(Vec<Profile>),
     Profile(Profile),
@@ -220,6 +244,8 @@ impl CanonicalResult {
             Self::PonPorts(_) => "pon_ports",
             Self::Onus { .. } => "onus",
             Self::Onu(_) => "onu",
+            Self::OnuParcial { .. } => "onu_parcial",
+            Self::Operational(_) => "operational",
             Self::AuthMode(_) => "auth_mode",
             Self::Profiles(_) => "profiles",
             Self::Profile(_) => "profile",
@@ -269,6 +295,26 @@ mod tests {
         assert_eq!(r.tipo(), "optical");
         let CanonicalResult::Optical(o) = r else { panic!("optical") };
         assert_eq!((o.rx_dbm, o.tx_dbm), (Some(-24.5), None));
+    }
+
+    #[test]
+    fn contrato_dos_dados_operacionais() {
+        let r = CanonicalResult::Operational(OperationalData {
+            loss_of_signal: false,
+            loss_of_ack: false,
+            loss_of_gem: false,
+            ont_disabled: false,
+            ont_inactive: false,
+            dying_gasp: false,
+            distance: Some("1.8".into()),
+            tod_sync: false,
+            last_restart_reason: None,
+            down_reason: Some("dying-gasp".into()),
+        });
+        assert_eq!(r.tipo(), "operational");
+        let CanonicalResult::Operational(d) = r else { panic!("operational") };
+        assert_eq!(d.distance.as_deref(), Some("1.8"), "valor cru, sem conversão de unidade");
+        assert_eq!(d.last_restart_reason, None);
     }
 
     #[test]

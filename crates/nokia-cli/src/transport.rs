@@ -6,6 +6,8 @@
 //! - `ListProfiles { kind: Bandwidth | Line }` → `info configure qos profiles bandwidth|shaper flat`
 //! - `GetProfile` → o mesmo comando de `ListProfiles`, filtrado pelo nome exato
 //! - `GetOnuOptical { onu }` → `show equipment ont optics <rack>/<shelf>/<slot>/<pon>/<ont> xml`
+//! - `GetOnuOperationalData { onu }` → `show equipment ont operational-data <aid>` (24/12/2026)
+//! - `BuscarOnu` por **SN** → `show equipment ont index sn:<FABR:serial>` + a PON do AID achado
 //!
 //! O resto devolve `NaoSuportado` (não se inventa comando). Sem `pon` no `ListOnus` também: listar
 //! o OLT inteiro exigiria varrer PONs, o que a R1 recusa.
@@ -13,7 +15,7 @@
 use crate::parse::{self, OntXml};
 use crate::sessao::{ErroCli, SessaoCli};
 use gpon_domain::ops::Module;
-use gpon_transport::cmd::{CanonicalCmd, OrdemOnu, PonRef, SegmentoOnu};
+use gpon_transport::cmd::{CanonicalCmd, CriterioBusca, OrdemOnu, PonRef, SegmentoOnu};
 use gpon_transport::error::TransportError;
 use gpon_transport::cmd::ProfileKind;
 use gpon_transport::result::{
@@ -144,17 +146,7 @@ impl CliTransport {
                 let Some(pon) = pon else {
                     return Err(self.erro("list_onus"));
                 };
-                let comando = format!(
-                    "show equipment ont status pon {}/{}/{}/{} xml",
-                    pon.rack, pon.subrack, pon.slot, pon.porta
-                );
-                let texto = sessao.executar(&comando).map_err(|e| self.de_cli(e))?;
-                let onts = parse::parse_onts_xml(&texto).map_err(|e| {
-                    TransportError::RespostaInvalida {
-                        esperado: "xml do show equipment ont status pon",
-                        recebido: e.to_string(),
-                    }
-                })?;
+                let onts = self.onts_da_pon(sessao, *pon)?;
                 let mut onus: Vec<Onu> = onts.iter().map(|o| self.onu(*pon, o)).collect();
                 if let Some((rk, sr, sl, pt)) = pon_tuple(*pon) {
                     onus.retain(|o| {
@@ -229,6 +221,27 @@ impl CliTransport {
                 }))
             }
 
+            CanonicalCmd::GetOnuOperationalData { onu } => {
+                let [rack, shelf, slot, pon, ont] = indices_da_onu(onu)?;
+                let aid = format!("{rack}/{shelf}/{slot}/{pon}/{ont}");
+                let comando = format!("show equipment ont operational-data {aid}");
+                let texto = sessao.executar(&comando).map_err(|e| self.de_cli(e))?;
+                parse::parse_operational_data(&texto, &aid)
+                    .map_err(|e| TransportError::RespostaInvalida {
+                        esperado: "tabela do show equipment ont operational-data",
+                        recebido: e.to_string(),
+                    })?
+                    .map(CanonicalResult::Operational)
+                    .ok_or_else(|| TransportError::FalhaDoNe {
+                        mensagem: format!("o NE não devolveu dados operacionais para {onu}"),
+                    })
+            }
+
+            // Só SN: alias/descrição não tem comando medido no NE (vive no AMS).
+            CanonicalCmd::BuscarOnu { criterio: CriterioBusca::Sn, valor, .. } => {
+                self.buscar_por_sn(sessao, valor)
+            }
+
             CanonicalCmd::ExportInventory { .. } => {
                 // Export não tem comando único: exige PON. Até lá o contrato devolve o que o NE dá.
                 Err(self.erro("export_inventory"))
@@ -236,6 +249,90 @@ impl CliTransport {
             // O id canônico vai no erro: é o que permite à tela dizer o motivo da recusa.
             _ => Err(self.erro(cmd.id())),
         }
+    }
+
+    /// ONTs de **uma** PON (serve `list_onus` e a busca por serial).
+    fn onts_da_pon(
+        &self,
+        sessao: &mut dyn SessaoCli,
+        pon: PonRef,
+    ) -> Result<Vec<OntXml>, TransportError> {
+        let comando = format!(
+            "show equipment ont status pon {}/{}/{}/{} xml",
+            pon.rack, pon.subrack, pon.slot, pon.porta
+        );
+        let texto = sessao.executar(&comando).map_err(|e| self.de_cli(e))?;
+        parse::parse_onts_xml(&texto).map_err(|e| TransportError::RespostaInvalida {
+            esperado: "xml do show equipment ont status pon",
+            recebido: e.to_string(),
+        })
+    }
+
+    /// `find_onu_by_sn`: dois comandos, o índice do serial e a PON do AID achado (R1).
+    fn buscar_por_sn(
+        &self,
+        sessao: &mut dyn SessaoCli,
+        valor: &str,
+    ) -> Result<CanonicalResult, TransportError> {
+        let serial = serial_para_busca(valor)?;
+        let texto = sessao
+            .executar(&format!("show equipment ont index sn:{serial}"))
+            .map_err(|e| self.de_cli(e))?;
+        let invalida = |recebido: String| TransportError::RespostaInvalida {
+            esperado: "tabela do show equipment ont index",
+            recebido,
+        };
+        let achados =
+            parse::parse_ont_index(&texto, &serial).map_err(|e| invalida(e.to_string()))?;
+        let aid = match achados.as_slice() {
+            [] => {
+                return Err(TransportError::NaoEncontrado {
+                    o_que: "ONU com SN".into(),
+                    chave: serial,
+                })
+            }
+            [aid] => aid,
+            varios => {
+                return Err(TransportError::FalhaDoNe {
+                    mensagem: format!(
+                        "o serial {serial} aparece em {} posições: {}",
+                        varios.len(),
+                        varios.join(", ")
+                    ),
+                })
+            }
+        };
+        let id = OnuId::novo(format!("ont-{}", aid.replace('/', "-")));
+        let [rack, shelf, slot, porta, ont] =
+            indices_da_onu(&id).map_err(|_| invalida(format!("ont-idx {aid:?}")))?;
+        let pon = PonRef::new(rack, shelf, slot, porta);
+        let onts = self.onts_da_pon(sessao, pon)?;
+        if let Some(o) = onts.iter().find(|o| o.ont == ont) {
+            return Ok(CanonicalResult::Onu(self.onu(pon, o)));
+        }
+        Ok(CanonicalResult::OnuParcial {
+            onu: Onu {
+                id,
+                olt: self.cfg.olt.clone(),
+                pon,
+                vendor: serial.split(':').next().unwrap_or("").to_string(),
+                sn: serial,
+                mac: None,
+                modelo_hw: String::new(),
+                modelo_sw: String::new(),
+                nome: String::new(),
+                descricao: String::new(),
+                estado: OnuEstado::Desconhecido,
+                distancia_m: None,
+                ultima_queda: None,
+                ultimo_up: None,
+                motivo_queda: None,
+            },
+            aviso: format!(
+                "o índice do NE aponta {aid}, mas a listagem da PON não trouxe essa ONT: \
+                 estado, nome e distância não informados"
+            ),
+        })
     }
 
     /// Perfis de um tipo, pelo único comando medido (serve `list_profiles` e `get_profile`).
@@ -313,6 +410,25 @@ fn indices_da_onu(onu: &OnuId) -> Result<[u8; 5], TransportError> {
         *destino = parte.parse().map_err(|_| invalido())?;
     }
     Ok(n)
+}
+
+/// Serial no formato que o NE aceitou (medido): `sn:ALCL:<8 hex>`. Sem `:`, o prefixo `ALCL:` é
+/// posto **uma** vez. Só o serial completo passa (R1): vazio, parcial, wildcard, espaço ou quebra
+/// de linha não chegam ao socket.
+fn serial_para_busca(valor: &str) -> Result<String, TransportError> {
+    let v = valor.trim().to_ascii_uppercase();
+    let (fabricante, serie) = v.split_once(':').unwrap_or(("ALCL", v.as_str()));
+    let ok = fabricante.len() == 4
+        && fabricante.bytes().all(|b| b.is_ascii_alphanumeric())
+        && serie.len() == 8
+        && serie.bytes().all(|b| b.is_ascii_hexdigit());
+    if !ok {
+        return Err(TransportError::RespostaInvalida {
+            esperado: "serial completo FABR:XXXXXXXX (8 hex); nada foi enviado ao NE",
+            recebido: format!("{valor:?}"),
+        });
+    }
+    Ok(format!("{fabricante}:{serie}"))
 }
 
 /// `lt:1/1/5` → `(1, 1, 5)`. Placa que não é `lt` (controladora, fant-f, vlt) não tem PON.
@@ -544,15 +660,151 @@ mod tests {
         );
     }
 
-    #[test]
-    fn operacao_sem_comando_medido_e_recusada() {
-        let t = transporte();
-        let e = bloquear(t.exec(CanonicalCmd::BuscarOnu {
+    const INDICE: &str = include_str!("../fixtures/ont_index_sn.txt");
+    const OPERACIONAL: &str = include_str!("../fixtures/ont_operational_data.txt");
+
+    /// Sessão roteirizada que deixa ver os comandos enviados.
+    struct Roteiro(SessaoRoteirizada, std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl SessaoCli for Roteiro {
+        fn executar(&mut self, comando: &str) -> Result<String, ErroCli> {
+            let r = self.0.executar(comando);
+            *self.1.lock().unwrap() = self.0.pedidos.clone();
+            r
+        }
+    }
+
+    fn rodar(
+        respostas: &[(&str, &str)],
+        cmd: CanonicalCmd,
+    ) -> (Result<CanonicalResult, TransportError>, Vec<String>) {
+        let pedidos = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let s = Roteiro(SessaoRoteirizada::nova(respostas), pedidos.clone());
+        let t = CliTransport::novo(
+            CliConfig::padrao("olt-7360-1", "lab-nokia-1", "10.0.0.11"),
+            Box::new(s),
+        );
+        let r = bloquear(t.exec(cmd));
+        let enviados = pedidos.lock().unwrap().clone();
+        (r, enviados)
+    }
+
+    fn busca(criterio: CriterioBusca, valor: &str) -> CanonicalCmd {
+        CanonicalCmd::BuscarOnu {
             source: SourceId::novo("lab-nokia-1"),
-            criterio: gpon_transport::CriterioBusca::Sn,
-            valor: "ALCL:00000005".into(),
-        }))
-        .expect_err("find_onu_by_sn não tem comando único");
-        assert!(matches!(e, TransportError::NaoSuportado { .. }), "{e:?}");
+            criterio,
+            valor: valor.into(),
+        }
+    }
+
+    /// PON com a ONT 9 (XML sintético no formato do `status pon … xml`).
+    const PON_COM_A_9: &str = "<runtime-data><instance>\
+        <res-id name=\"pon\">1/1/1/1</res-id><res-id name=\"ont\">1/1/1/1/9</res-id>\
+        <info name=\"sernum\">ALCL:0000AAAA</info><info name=\"admin-status\">up</info>\
+        <info name=\"oper-status\">up</info><info name=\"ont-olt-distance(km)\">1.8</info>\
+        </instance></runtime-data>";
+
+    #[test]
+    fn busca_por_sn_manda_dois_comandos_e_devolve_a_onu_do_ne() {
+        // com e sem prefixo, e em minúsculas: o comando é o mesmo, com um `ALCL:` só
+        for valor in ["ALCL:0000AAAA", "0000AAAA", " alcl:0000aaaa "] {
+            let (r, enviados) = rodar(
+                &[
+                    ("show equipment ont index", INDICE),
+                    ("show equipment ont status pon", PON_COM_A_9),
+                ],
+                busca(CriterioBusca::Sn, valor),
+            );
+            assert_eq!(
+                enviados,
+                [
+                    "show equipment ont index sn:ALCL:0000AAAA",
+                    "show equipment ont status pon 1/1/1/1 xml"
+                ]
+            );
+            let CanonicalResult::Onu(o) = r.expect(valor) else { panic!("onu") };
+            assert_eq!(o.id.as_str(), "ont-1-1-1-1-9");
+            assert_eq!((o.sn.as_str(), o.estado), ("ALCL:0000AAAA", OnuEstado::Online));
+        }
+    }
+
+    #[test]
+    fn busca_por_sn_com_pon_sem_o_aid_devolve_parcial_com_aviso() {
+        let (r, _) = rodar(
+            &[
+                ("show equipment ont index", INDICE),
+                ("show equipment ont status pon", "<runtime-data></runtime-data>"),
+            ],
+            busca(CriterioBusca::Sn, "ALCL:0000AAAA"),
+        );
+        let CanonicalResult::OnuParcial { onu, aviso } = r.unwrap() else { panic!("parcial") };
+        assert_eq!((onu.id.as_str(), onu.estado), ("ont-1-1-1-1-9", OnuEstado::Desconhecido));
+        assert_eq!(onu.distancia_m, None);
+        assert!(aviso.contains("1/1/1/1/9"), "{aviso}");
+    }
+
+    #[test]
+    fn busca_por_sn_sem_resultado_e_nao_encontrado_com_um_comando() {
+        let (r, enviados) = rodar(
+            &[("show equipment ont index", "index table\nindex count : 0\n")],
+            busca(CriterioBusca::Sn, "ALCL:0000AAAA"),
+        );
+        assert!(matches!(r.unwrap_err(), TransportError::NaoEncontrado { .. }));
+        assert_eq!(enviados.len(), 1);
+    }
+
+    #[test]
+    fn serial_vazio_parcial_ou_injetado_nao_chega_ao_socket() {
+        for valor in [
+            "",
+            "   ",
+            "ALCL:",
+            "ALCL:00",
+            "ALCL:0000AAA*",
+            "ALCL:0000AAAA ?",
+            "ALCL:0000AAAA\nshow equipment slot",
+            "sn:ALCL:0000AAAA",
+            "ALCL:ALCL:0000AAAA",
+        ] {
+            let (r, enviados) = rodar(&[], busca(CriterioBusca::Sn, valor));
+            let e = r.expect_err(valor);
+            assert!(matches!(e, TransportError::RespostaInvalida { .. }), "{valor:?}: {e:?}");
+            assert!(enviados.is_empty(), "{valor:?}: enviou {enviados:?}");
+        }
+    }
+
+    #[test]
+    fn busca_por_alias_ou_vlan_continua_nao_suportada() {
+        for criterio in [CriterioBusca::Alias, CriterioBusca::Vlan] {
+            let (r, enviados) = rodar(&[], busca(criterio, "cliente-0001"));
+            assert!(
+                matches!(
+                    r.unwrap_err(),
+                    TransportError::NaoSuportado { operacao: "find_onu_by_sn", .. }
+                ),
+                "{criterio:?}"
+            );
+            assert!(enviados.is_empty());
+        }
+    }
+
+    #[test]
+    fn dados_operacionais_mandam_um_comando_e_malformado_nenhum() {
+        let pedir = |id: &str| {
+            rodar(
+                &[("show equipment ont operational-data", OPERACIONAL)],
+                CanonicalCmd::GetOnuOperationalData { onu: OnuId::novo(id) },
+            )
+        };
+        let (r, enviados) = pedir("ont-1-1-1-1-9");
+        assert_eq!(enviados, ["show equipment ont operational-data 1/1/1/1/9"]);
+        let CanonicalResult::Operational(d) = r.expect("operacional") else { panic!("tipo") };
+        assert_eq!(d.down_reason.as_deref(), Some("dying-gasp"));
+
+        for id in ["1/1/1/1/9", "ont-1-1-1-1", "ont-1-1-1-1-*"] {
+            let (r, enviados) = pedir(id);
+            assert!(matches!(r.unwrap_err(), TransportError::RespostaInvalida { .. }), "{id}");
+            assert!(enviados.is_empty(), "{id}");
+        }
     }
 }

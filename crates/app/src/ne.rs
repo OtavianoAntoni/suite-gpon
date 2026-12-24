@@ -477,7 +477,7 @@ pub fn motivo_nao_suportado(operacao: &str) -> Option<&'static str> {
             "escrita não executada em equipamento (a v1 é só leitura) — ver docs/FASE2-MAPA.md §3.3"
         }
         "find_onu_by_sn" => {
-            "sem comando único medido no NE 7360; procurar exigiria varrer as PONs (R1)"
+            "no NE 7360 só a busca por SN tem comando medido; alias/descrição vem do AMS"
         }
         "list_onus" => "no NE 7360 a listagem é por PON; a OLT inteira exigiria varredura (R1)",
         "list_profiles" | "get_profile" => {
@@ -687,7 +687,18 @@ pub fn onu_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<OnuDto, String>
     let ne = app.ne(fonte)?;
     let t = ne.transporte()?;
     match bloquear(t.exec(CanonicalCmd::GetOnu { onu: OnuId::novo(onu) })).map_err(falha)? {
-        CanonicalResult::Onu(o) => Ok(onu_dto(&o)),
+        CanonicalResult::Onu(o) => {
+            let mut dto = onu_dto(&o);
+            // Sem motivo na leitura principal: tenta o `down-reason` dos dados operacionais.
+            // Melhor esforço — a falha aqui não derruba o detalhe (o campo fica `None`).
+            if dto.motivo_queda.is_none() {
+                let cmd = CanonicalCmd::GetOnuOperationalData { onu: o.id.clone() };
+                if let Ok(CanonicalResult::Operational(d)) = bloquear(t.exec(cmd)) {
+                    dto.motivo_queda = d.down_reason;
+                }
+            }
+            Ok(dto)
+        }
         outro => Err(format!("get_onu devolveu {}", outro.tipo())),
     }
 }
@@ -729,6 +740,13 @@ pub fn busca_de(
             valor: valor.into(),
             itens: vec![onu_dto(&o)],
             aviso: None,
+            modulo: ne.modulo(),
+        }),
+        Ok(CanonicalResult::OnuParcial { onu, aviso }) => Ok(BuscaDto {
+            criterio: criterio.into(),
+            valor: valor.into(),
+            itens: vec![onu_dto(&onu)],
+            aviso: Some(aviso),
             modulo: ne.modulo(),
         }),
         Ok(CanonicalResult::Onus { itens, .. }) => Ok(BuscaDto {
@@ -983,6 +1001,47 @@ pub fn optica_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<OpticaDto, S
             modulo: ne.modulo(),
         }),
         outro => Err(format!("get_onu_optical devolveu {}", outro.tipo())),
+    }
+}
+
+/// Dados operacionais de uma ONU. `None` = o NE não informou. Não há data de queda.
+#[derive(Serialize, Debug, Clone)]
+pub struct OperacionalDto {
+    pub onu: String,
+    pub loss_of_signal: Option<bool>,
+    pub loss_of_ack: Option<bool>,
+    pub loss_of_gem: Option<bool>,
+    pub ont_disabled: Option<bool>,
+    pub ont_inactive: Option<bool>,
+    pub dying_gasp: Option<bool>,
+    /// Texto cru do NE (`ont-olt distance`); unidade não provada.
+    pub distance: Option<String>,
+    pub tod_sync: Option<bool>,
+    pub last_restart_reason: Option<String>,
+    pub down_reason: Option<String>,
+    pub modulo: String,
+}
+
+pub fn operacional_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<OperacionalDto, String> {
+    let ne = app.ne(fonte)?;
+    let t = ne.transporte()?;
+    let cmd = CanonicalCmd::GetOnuOperationalData { onu: OnuId::novo(onu) };
+    match bloquear(t.exec(cmd)).map_err(falha)? {
+        CanonicalResult::Operational(d) => Ok(OperacionalDto {
+            onu: onu.to_string(),
+            loss_of_signal: Some(d.loss_of_signal),
+            loss_of_ack: Some(d.loss_of_ack),
+            loss_of_gem: Some(d.loss_of_gem),
+            ont_disabled: Some(d.ont_disabled),
+            ont_inactive: Some(d.ont_inactive),
+            dying_gasp: Some(d.dying_gasp),
+            distance: d.distance,
+            tod_sync: Some(d.tod_sync),
+            last_restart_reason: d.last_restart_reason,
+            down_reason: d.down_reason,
+            modulo: ne.modulo(),
+        }),
+        outro => Err(format!("dados operacionais: veio {}", outro.tipo())),
     }
 }
 
@@ -1552,6 +1611,24 @@ mod testes {
     }
 
     #[test]
+    fn dados_operacionais_chegam_na_tela_e_dao_o_motivo_da_queda() {
+        let app = app();
+        let f = fontes_de(&app)[0].id.clone();
+
+        let d = operacional_de(&app, &f, "ont-1-1-1-1-9").expect("amostra medida");
+        assert_eq!((d.loss_of_signal, d.dying_gasp, d.tod_sync), (Some(false), Some(false), Some(false)));
+        assert_eq!(d.distance.as_deref(), Some("1.8"), "valor cru do NE");
+        assert_eq!(d.down_reason.as_deref(), Some("dying-gasp"));
+        assert_eq!((d.onu.as_str(), d.modulo.as_str()), ("ont-1-1-1-1-9", "A"));
+
+        assert_eq!(onu_de(&app, &f, "ont-1-1-1-1-9").unwrap().motivo_queda.as_deref(), Some("dying-gasp"));
+        // sem dados operacionais: o detalhe continua abrindo, com o motivo vazio
+        assert_eq!(onu_de(&app, &f, "ont-1-1-1-1-6").unwrap().motivo_queda, None);
+        let e = operacional_de(&app, &f, "ont-1-1-1-1-6").expect_err("sem medição");
+        assert!(e.contains("não devolveu dados operacionais"), "{e}");
+    }
+
+    #[test]
     fn recusa_em_a_diz_o_motivo_e_aponta_o_mapa() {
         for op in ["list_services", "get_performance", "download_backup"] {
             let texto = falha(TransportError::NaoSuportado { modulo: "A".into(), operacao: op });
@@ -1570,7 +1647,7 @@ mod testes {
         let app = app();
         app.nes.write().unwrap().push(ne_ao_vivo());
         let e = busca_de(&app, "ne-teste", "sn", "ALCL:1").err().expect("sem busca no replay");
-        assert!(e.contains("find_onu_by_sn") && e.contains("varrer"), "{e}");
+        assert!(e.contains("find_onu_by_sn") && e.contains("AMS"), "{e}");
     }
 
     #[test]
