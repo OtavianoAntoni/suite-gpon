@@ -6,6 +6,32 @@ Não é decisão tomada nem escopo fechado: é fila. Quando virar entrega, sai d
 
 ---
 
+## 2026-12-24 — Fechamento de ARP com a rede local (MACs aprendidos na ONU)
+
+**Pedido (dono, 24/12/2026):** *"Também deve voltar o fechamento de ARP com rede local (equipamento
+da rede interna que conecta à nossa ONU) `show vlan bridge-port-fdb | match exact:` + posição onu."*
+
+**Estado:** fila. O comando existe no NE — a ajuda `?` de 24/12 lista
+`show vlan bridge-port-fdb + show fdb entries for a specific bridge port` (e `fdb-board`,
+`port-event`, `port-curr-15min-stats`), mas a **sub-ajuda dele (argumentos e filtro) não foi lida**
+(`suite-gpon-evidence/cli-help-20261224/raw/help_20261224-105239.log:289`). O `|` como filtro já
+apareceu em outras ajudas (`ont index`), a forma `match exact:<posição>` é a que o dono cita e
+precisa ser confirmada pela ajuda antes de executar (R2).
+
+**Medição enfileirada:** `prompt-19-medir-fdb-onu.md` (evidência a sair em
+`cli-fdb-20261224/`): ajuda de `show vlan bridge-port-fdb ?` → no máximo 2 execuções, só na ONT
+`1/1/1/1/9`, teto de 200 KB, aborta em `SARB`/lentidão. Uma sessão por vez nesta OLT: rodar depois
+da rodada de PM/serviço/tarefas.
+
+**Canal alternativo (AMS):** entre os 132 atributos SMA há os de FDB —
+`extendUserPortFdbUserAddress` nos objetos `gponL2VlanPortVlanCurrentMac`,
+`ng2GponL2VlanPortVlanCurrentMac`, `ethernetL2VlanPortVlanCurrentMac`,
+`l2VlanPortVlanCurrentMac` (`ams-poc-jmx-20261223/poc-sma-attrs.log`). Ou seja: pode existir o
+mesmo dado pelo AMS (`queryData` por `neIds` nesses object types), o que evitaria sessão CLI. Nada
+medido ainda.
+
+---
+
 ## 2026-12-24 — OLTs que só se acessa pelo bastion (segunda rede tem AMS próprio)
 
 **Pedido (dono, 24/12/2026):** *"Algumas OLT eu acesso diretamente pelo bastion; vê se elas têm um
