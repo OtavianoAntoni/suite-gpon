@@ -57,7 +57,8 @@ atributos. Testado com AMS de mentira; **falta a prova ao vivo pela tela**.
 
 - consulta e **manipulação** das GPONs pelo AMS (nenhuma escrita; árvore PON > ONU e alarmes seguem
   só no canal telnet);
-- formato da resposta do detalhe por `moid` (`queryByMObjectId`) não medido;
+- ~~formato da resposta do detalhe por `moid` (`queryByMObjectId`) não medido~~ → **medido em 24/12**
+  (`DECISOES.md` 2026-12-24 (6)): o detalhe por moid funciona e devolve `alias1`/`locId`;
 - ONTs `ng2Ont` ficam de fora da busca; alias 2 e vários pedidos na mesma sessão não medidos;
 - nome do PAP (a tela mostra o número); remover/editar fonte AMS pela tela;
 - "Max number of sessions exceeded" não medido na porta 9999 (se vier como recusa de login, a fonte
