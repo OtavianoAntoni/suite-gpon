@@ -31,6 +31,7 @@
 		type Onu,
 		type Operacao,
 		type OperacionalDto,
+		type DesempenhoDto,
 		type OpticaDto,
 		type Olt,
 		type OltDetalhe,
@@ -238,6 +239,31 @@
 			if (meu !== pedidoOperacional) return;
 			operacional = { chave, lendo: false, erro: motivoDe(e) };
 			registrar(`dados operacionais de ${onu}: ${motivoDe(e)}`, 'erro');
+		}
+	}
+
+	let desempenho = $state<{ chave: string; lendo: boolean; dto?: DesempenhoDto; erro?: string } | null>(
+		null
+	);
+	/** Só a resposta do último pedido vale. */
+	let pedidoDesempenho = 0;
+
+	/** Contadores TC da ONU aberta: mais um comando no mesmo AID (nada de `$effect`). */
+	async function lerDesempenho() {
+		if (!ponte || !fonteSel || !onuSel) return;
+		const fonte = fonteSel.id;
+		const onu = onuSel.id;
+		const chave = `${fonte}|${onu}`;
+		if (desempenho?.chave === chave && desempenho.lendo) return;
+		const meu = ++pedidoDesempenho;
+		desempenho = { chave, lendo: true };
+		try {
+			const dto = await ponte.desempenho(fonte, onu);
+			if (meu === pedidoDesempenho) desempenho = { chave, lendo: false, dto };
+		} catch (e) {
+			if (meu !== pedidoDesempenho) return;
+			desempenho = { chave, lendo: false, erro: motivoDe(e) };
+			registrar(`contadores TC de ${onu}: ${motivoDe(e)}`, 'erro');
 		}
 	}
 
@@ -614,6 +640,8 @@
 		optica = null;
 		pedidoOperacional++;
 		operacional = null;
+		pedidoDesempenho++;
+		desempenho = null;
 		previa = null;
 		confirmacao = null;
 		erroEscrita = null;
@@ -742,6 +770,7 @@
 		vista = 'fonte';
 		void lerOptica();
 		void lerOperacional();
+		void lerDesempenho();
 	}
 
 	/**
@@ -755,6 +784,7 @@
 			onuSel = await ponte.detalheOnu(fonteSel.id, id);
 			void lerOptica();
 			void lerOperacional();
+			void lerDesempenho();
 		} catch (e) {
 			registrar(`abrir ONU ${id}: ${e}`, 'erro');
 		}
@@ -1904,6 +1934,36 @@
 						{:else}
 							<p class="vazio">inventário não lido (vem junto com os dados operacionais).</p>
 							<button class="link" onclick={lerOperacional}>ler inventário</button>
+						{/if}
+
+						<h2 class="secao" data-op="get_performance" tabindex="-1">
+							Contadores TC (intervalo corrente)
+						</h2>
+						{@render origem(fonteSel?.modulo, 'get_performance')}
+						<p class="nota">
+							Contagens do intervalo corrente; o NE não informa a duração nem o início dele.
+						</p>
+						{#if desempenho?.chave !== chaveAuth}
+							<button class="link" onclick={lerDesempenho}>ler contadores TC</button>
+						{:else if desempenho.lendo}
+							<p class="vazio">lendo contadores TC…</p>
+						{:else if desempenho.dto}
+							{@const p = desempenho.dto}
+							<dl class="campos">
+								<div><dt>Lost frags down</dt><dd>{p.lost_frags_down ?? 'não informado'}</dd></div>
+								<div><dt>Lost frags up</dt><dd>{p.lost_frags_up ?? 'não informado'}</dd></div>
+								<div><dt>Receive frags</dt><dd>{p.receive_frags ?? 'não informado'}</dd></div>
+								<div><dt>Transmit frags</dt><dd>{p.transmit_frags ?? 'não informado'}</dd></div>
+								<div><dt>Receive blocks</dt><dd>{p.receive_blocks ?? 'não informado'}</dd></div>
+								<div><dt>Transmit blocks</dt><dd>{p.transmit_blocks ?? 'não informado'}</dd></div>
+								<div><dt>Bad headers</dt><dd>{p.bad_headers ?? 'não informado'}</dd></div>
+							</dl>
+							<button class="link" onclick={lerDesempenho}>ler de novo</button>
+						{:else}
+							<p class="erro-linha" role="alert">
+								não foi possível ler os contadores TC: {desempenho.erro}
+							</p>
+							<button class="link" onclick={lerDesempenho}>tentar de novo</button>
 						{/if}
 
 						<h2 class="secao" data-op="get_onu_optical" tabindex="-1">Óptica</h2>

@@ -240,6 +240,23 @@ impl CliTransport {
                 Ok(CanonicalResult::Operational(dados))
             }
 
+            CanonicalCmd::GetPerformance { onu } => {
+                let [rack, shelf, slot, pon, ont] = indices_da_onu(onu)?;
+                let aid = format!("{rack}/{shelf}/{slot}/{pon}/{ont}");
+                let comando =
+                    format!("show equipment ont tc-layer ont-side current-interval {aid}");
+                let texto = sessao.executar(&comando).map_err(|e| self.de_cli(e))?;
+                parse::parse_tc_current_interval(&texto, &aid)
+                    .map_err(|e| TransportError::RespostaInvalida {
+                        esperado: "tabela do show equipment ont tc-layer",
+                        recebido: e.to_string(),
+                    })?
+                    .map(CanonicalResult::Performance)
+                    .ok_or_else(|| TransportError::FalhaDoNe {
+                        mensagem: format!("o NE não devolveu contadores TC para {onu}"),
+                    })
+            }
+
             // Só SN: alias/descrição não tem comando medido no NE (vive no AMS).
             CanonicalCmd::BuscarOnu { criterio: CriterioBusca::Sn, valor, .. } => {
                 self.buscar_por_sn(sessao, valor)
@@ -814,6 +831,30 @@ mod tests {
                 "{criterio:?}"
             );
             assert!(enviados.is_empty());
+        }
+    }
+
+    #[test]
+    fn contadores_tc_mandam_um_comando_com_o_aid_completo_e_malformado_nenhum() {
+        let pedir = |id: &str, texto: &str| {
+            rodar(
+                &[("show equipment ont tc-layer", texto)],
+                CanonicalCmd::GetPerformance { onu: OnuId::novo(id) },
+            )
+        };
+        let tc = include_str!("../fixtures/tc_current_interval.txt");
+        let (r, enviados) = pedir("ont-1-1-1-1-9", tc);
+        assert_eq!(enviados, ["show equipment ont tc-layer ont-side current-interval 1/1/1/1/9"]);
+        let CanonicalResult::Performance(p) = r.expect("contadores") else { panic!("tipo") };
+        assert_eq!((p.receive_blocks, p.transmit_blocks), (Some(126662), Some(10876)));
+
+        let (r, _) = pedir("ont-1-1-1-1-9", "current-interval count : 0\n");
+        assert!(matches!(r.unwrap_err(), TransportError::FalhaDoNe { .. }));
+
+        for id in ["1/1/1/1/9", "ont-1-1-1-1", "ont-1-1-1-1-*"] {
+            let (r, enviados) = pedir(id, tc);
+            assert!(matches!(r.unwrap_err(), TransportError::RespostaInvalida { .. }), "{id}");
+            assert!(enviados.is_empty(), "{id}");
         }
     }
 

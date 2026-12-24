@@ -492,8 +492,11 @@ pub struct MassivaDto {
 /// Por que o adaptador A não atende a operação (ids da §1.3). `None` = sem motivo específico.
 pub fn motivo_nao_suportado(operacao: &str) -> Option<&'static str> {
     Some(match operacao {
-        "list_services" | "get_performance" | "list_onu_register_history" => {
+        "list_services" | "list_onu_register_history" => {
             "sem comando medido no NE 7360 — ver docs/FASE2-MAPA.md §3.3"
+        }
+        "get_performance" => {
+            "no NE 7360 só o contador TC do intervalo corrente tem comando medido (canal CLI)"
         }
         "list_tasks/get_task" | "list_tasks" | "get_task" | "download_backup" => {
             "há evidência em disco, mas sem comando medido no NE 7360 — ver docs/FASE2-MAPA.md §3.3"
@@ -1102,6 +1105,47 @@ pub fn operacional_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<Operaci
             modulo: ne.modulo(),
         }),
         outro => Err(format!("dados operacionais: veio {}", outro.tipo())),
+    }
+}
+
+/// Contadores TC de uma ONU no intervalo corrente, como o NE imprime. O NE não informa duração
+/// nem hora do intervalo. `None` = o NE não informou.
+#[derive(Serialize, Debug, Clone)]
+pub struct DesempenhoDto {
+    /// Id pedido (o que a tela tem em mãos).
+    pub onu: String,
+    /// Índice que o NE devolveu.
+    pub ont_idx: String,
+    pub intervalo: String,
+    pub lost_frags_down: Option<u64>,
+    pub lost_frags_up: Option<u64>,
+    pub receive_frags: Option<u64>,
+    pub transmit_frags: Option<u64>,
+    pub receive_blocks: Option<u64>,
+    pub transmit_blocks: Option<u64>,
+    pub bad_headers: Option<u64>,
+    pub modulo: String,
+}
+
+pub fn desempenho_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<DesempenhoDto, String> {
+    let ne = app.ne(fonte)?;
+    let t = ne.transporte()?;
+    let cmd = CanonicalCmd::GetPerformance { onu: OnuId::novo(onu) };
+    match bloquear(t.exec(cmd)).map_err(falha)? {
+        CanonicalResult::Performance(p) => Ok(DesempenhoDto {
+            onu: onu.to_string(),
+            ont_idx: p.ont_idx,
+            intervalo: p.intervalo.to_string(),
+            lost_frags_down: p.lost_frags_down,
+            lost_frags_up: p.lost_frags_up,
+            receive_frags: p.receive_frags,
+            transmit_frags: p.transmit_frags,
+            receive_blocks: p.receive_blocks,
+            transmit_blocks: p.transmit_blocks,
+            bad_headers: p.bad_headers,
+            modulo: ne.modulo(),
+        }),
+        outro => Err(format!("get_performance devolveu {}", outro.tipo())),
     }
 }
 
@@ -1741,21 +1785,35 @@ mod testes {
         assert_eq!(json["admin_state"], "up");
     }
 
-    /// O que a tela faz ao abrir uma ONU: óptica + dados operacionais. Quatro comandos, um AID.
+    /// O que a tela faz ao abrir uma ONU: óptica + dados operacionais + TC. Cinco comandos, um AID.
     #[test]
     fn abrir_o_detalhe_manda_so_os_comandos_daquele_aid() {
         let (app, pedidos) = ne_ao_vivo_a();
         optica_de(&app, "ne-a", "ont-1-1-1-1-9").expect("óptica");
         let d = operacional_de(&app, "ne-a", "ont-1-1-1-1-9").expect("operacional");
         assert_eq!(d.ficha.equip_id.as_deref(), Some("MODELO-HGU-0000"));
+        let p = desempenho_de(&app, "ne-a", "ont-1-1-1-1-9").expect("contadores TC");
+        assert_eq!(
+            (p.lost_frags_down, p.lost_frags_up, p.receive_frags, p.transmit_frags),
+            (Some(0), Some(0), Some(4846), Some(2463))
+        );
+        assert_eq!(
+            (p.receive_blocks, p.transmit_blocks, p.bad_headers),
+            (Some(126662), Some(10876), Some(0))
+        );
+        assert_eq!(
+            (p.intervalo.as_str(), p.ont_idx.as_str(), p.modulo.as_str()),
+            ("current-interval", "1/1/1/1/9", "A")
+        );
         let mut esperados = vec!["show equipment ont optics 1/1/1/1/9 xml"];
         esperados.extend(COMANDOS_DO_AID_9);
+        esperados.push("show equipment ont tc-layer ont-side current-interval 1/1/1/1/9");
         assert_eq!(*pedidos.lock().unwrap(), esperados);
     }
 
     #[test]
     fn recusa_em_a_diz_o_motivo_e_aponta_o_mapa() {
-        for op in ["list_services", "get_performance", "download_backup"] {
+        for op in ["list_services", "list_onu_register_history", "download_backup"] {
             let texto = falha(TransportError::NaoSuportado { modulo: "A".into(), operacao: op });
             assert!(texto.contains(op), "{texto}");
             assert!(texto.contains("sem comando medido no NE 7360"), "{texto}");

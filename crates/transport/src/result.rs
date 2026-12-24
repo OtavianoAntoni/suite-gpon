@@ -250,6 +250,24 @@ pub struct FichaOnu {
     pub voip_allowed: Option<String>,
 }
 
+/// Contadores TC de **uma** ONT — as colunas medidas no
+/// `show equipment ont tc-layer ont-side current-interval <AID>` (7360, 24/12/2026). São contagens
+/// como o NE imprime: ele **não informa** duração, início nem hora do intervalo, então não há taxa
+/// nem percentual. `None` = o NE deixou a coluna vazia.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerformanceOnu {
+    pub ont_idx: String,
+    /// Sempre `current-interval`: é o único intervalo com comando medido.
+    pub intervalo: &'static str,
+    pub lost_frags_down: Option<u64>,
+    pub lost_frags_up: Option<u64>,
+    pub receive_frags: Option<u64>,
+    pub transmit_frags: Option<u64>,
+    pub receive_blocks: Option<u64>,
+    pub transmit_blocks: Option<u64>,
+    pub bad_headers: Option<u64>,
+}
+
 /// Resultado de um `exec` — sempre tipado, nunca um blob de texto.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanonicalResult {
@@ -263,6 +281,7 @@ pub enum CanonicalResult {
     /// ONU achada, mas com dados incompletos; `aviso` diz o que faltou (nada é inventado).
     OnuParcial { onu: Onu, aviso: String },
     Operational(OperationalData),
+    Performance(PerformanceOnu),
     AuthMode(AuthMode),
     Profiles(Vec<Profile>),
     Profile(Profile),
@@ -285,6 +304,7 @@ impl CanonicalResult {
             Self::Onu(_) => "onu",
             Self::OnuParcial { .. } => "onu_parcial",
             Self::Operational(_) => "operational",
+            Self::Performance(_) => "performance",
             Self::AuthMode(_) => "auth_mode",
             Self::Profiles(_) => "profiles",
             Self::Profile(_) => "profile",

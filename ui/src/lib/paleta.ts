@@ -54,7 +54,7 @@ export const ROTAS: Record<string, Rota> = {
 		'reconhecer / limpar alarme',
 		'a tela de alarmes é só leitura nesta versão'
 	),
-	get_performance: semTela('desempenho (contadores)'),
+	get_performance: { nome: 'contadores TC da ONU (intervalo corrente)', tela: 'onu', foco: true },
 	'list_tasks/get_task': semTela(
 		'tarefas do NE',
 		'não há tela; o painel "tarefas" do rodapé é o registro desta sessão, não as tarefas do NE'

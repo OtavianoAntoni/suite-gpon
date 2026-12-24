@@ -34,6 +34,14 @@ pub fn comando_permitido(comando: &str) -> Result<(), ErroCli> {
     if c.contains("show pon unprovision-onu") {
         return Err(ErroCli(format!("comando recusado (R1: CLI sem índice varre a OLT): {comando}")));
     }
+    // contadores TC só com o AID completo (rack/shelf/slot/pon/ont) no fim
+    let aid_completo = |a: &str| {
+        a.split('/').count() == 5
+            && a.split('/').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if c.contains("ont tc-layer") && !c.split_whitespace().last().is_some_and(aid_completo) {
+        return Err(ErroCli(format!("comando recusado (R1: tc-layer sem AID completo): {comando}")));
+    }
     Ok(())
 }
 
@@ -243,6 +251,11 @@ mod tests {
         assert!(comando_permitido("show equipment ont status pon 1/1/1/*").is_err());
         assert!(comando_permitido("show pon unprovision-onu xml").is_err());
         assert!(comando_permitido("show equipment ont status pon 1/1/1/1 xml").is_ok());
+        let tc = "show equipment ont tc-layer ont-side current-interval";
+        assert!(comando_permitido(&format!("{tc} 1/1/1/1/9")).is_ok());
+        for aid in ["", " 1/1/1/1", " 1/1/1/1/", " 1/1/1/1/9 xml"] {
+            assert!(comando_permitido(&format!("{tc}{aid}")).is_err(), "{aid:?}");
+        }
     }
 
     #[test]

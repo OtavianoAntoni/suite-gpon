@@ -296,6 +296,21 @@ export type OperacionalDto = {
 	modulo: string;
 };
 
+/** Contadores TC do intervalo corrente, como o NE imprime (sem duração nem hora). */
+export type DesempenhoDto = {
+	onu: string;
+	ont_idx: string;
+	intervalo: string;
+	lost_frags_down: number | null;
+	lost_frags_up: number | null;
+	receive_frags: number | null;
+	transmit_frags: number | null;
+	receive_blocks: number | null;
+	transmit_blocks: number | null;
+	bad_headers: number | null;
+	modulo: string;
+};
+
 /** Cadastro de fonte ao vivo como está em disco — **sem segredo**. Preenche o "editar". */
 export type ConfigFonteAoVivo = {
 	id: string;
@@ -372,6 +387,7 @@ export type Ponte = {
 	optica(fonte: string, onu: string): Promise<OpticaDto>;
 	/** Dados operacionais da ONT: uma leitura no NE por chamada. */
 	operacional(fonte: string, onu: string): Promise<OperacionalDto>;
+	desempenho(fonte: string, onu: string): Promise<DesempenhoDto>;
 	/** `get_profile`: um perfil pelo tipo e nome exato. */
 	perfil(fonte: string, kind: string, nome: string): Promise<PerfilDto>;
 	/** Cadastro salvo (sem senha) de uma fonte ao vivo. */
@@ -426,6 +442,7 @@ export const ponte: Ponte = {
 	exportarInventario: (fonte) => real<InventarioDto>('exportar_inventario', { fonte }),
 	optica: (fonte, onu) => real<OpticaDto>('optica_onu', { fonte, onu }),
 	operacional: (fonte, onu) => real<OperacionalDto>('operacional_onu', { fonte, onu }),
+	desempenho: (fonte, onu) => real<DesempenhoDto>('desempenho_onu', { fonte, onu }),
 	perfil: (fonte, kind, nome) => real<PerfilDto>('perfil', { fonte, kind, nome }),
 	configFonteAoVivo: (id) => real<ConfigFonteAoVivo>('config_fonte_ao_vivo', { id }),
 	removerFonteAoVivo: (id) => real<void>('remover_fonte_ao_vivo', { id }),

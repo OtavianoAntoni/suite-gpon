@@ -4,7 +4,7 @@
 //! Formato `xml` de `show equipment ont status pon … xml` / `show equipment ont optics … xml`
 //! e as tabelas de `show equipment slot` / `info configure qos profiles … flat`.
 
-use gpon_transport::result::{FichaOnu, OperationalData};
+use gpon_transport::result::{FichaOnu, OperationalData, PerformanceOnu};
 use gpon_transport::ProfileKind;
 
 /// Uma linha de `<instance>` do `show equipment ont status pon … xml`.
@@ -195,13 +195,13 @@ pub fn parse_ont_index(texto: &str, serial: &str) -> Result<Vec<String>, ErroPar
 const COLUNAS_OPERACIONAIS: usize = 11;
 
 /// Recorta a linha pelas larguras da régua `-----+----+…` (serve quando há coluna vazia).
-fn colunas_pela_regua<'a>(texto: &str, linha: &'a str) -> Option<Vec<&'a str>> {
+fn colunas_pela_regua<'a>(texto: &str, linha: &'a str, total: usize) -> Option<Vec<&'a str>> {
     let regua = texto
         .lines()
         .map(str::trim_end)
         .find(|l| l.contains('+') && l.chars().all(|c| c == '-' || c == '+'))?;
     let larguras: Vec<usize> = regua.split('+').map(str::len).collect();
-    if larguras.len() != COLUNAS_OPERACIONAIS {
+    if larguras.len() != total {
         return None;
     }
     let mut inicio = 0;
@@ -233,7 +233,7 @@ pub fn parse_operational_data(
         .replace('|', " ");
     let mut col: Vec<&str> = linha.split_whitespace().collect();
     if col.len() != COLUNAS_OPERACIONAIS {
-        col = colunas_pela_regua(texto, &linha).ok_or_else(|| {
+        col = colunas_pela_regua(texto, &linha, COLUNAS_OPERACIONAIS).ok_or_else(|| {
             ErroParse(format!("linha da ONT {aid} sem as {COLUNAS_OPERACIONAIS} colunas"))
         })?;
     }
@@ -256,6 +256,50 @@ pub fn parse_operational_data(
         down_reason: cru(10),
         ficha: FichaOnu::default(),
         aviso_ficha: None,
+    }))
+}
+
+/// `ont-idx` + 7 contadores.
+const COLUNAS_TC: usize = 8;
+
+/// `show equipment ont tc-layer ont-side current-interval <aid>` → os contadores daquele AID
+/// (`None` = count 0). O cabeçalho tem duas linhas e não é lido: a ordem das colunas é a medida
+/// no 7360. Coluna vazia = `None`.
+pub fn parse_tc_current_interval(
+    texto: &str,
+    aid: &str,
+) -> Result<Option<PerformanceOnu>, ErroParse> {
+    if contagem(texto, "current-interval count")? == 0 {
+        return Ok(None);
+    }
+    let linha = texto
+        .lines()
+        .find(|l| l.split_whitespace().next() == Some(aid))
+        .ok_or_else(|| ErroParse(format!("tabela sem a linha da ONT {aid}")))?
+        .replace('|', " ");
+    let mut col: Vec<&str> = linha.split_whitespace().collect();
+    if col.len() != COLUNAS_TC {
+        col = colunas_pela_regua(texto, &linha, COLUNAS_TC).ok_or_else(|| {
+            ErroParse(format!("linha da ONT {aid} sem as {COLUNAS_TC} colunas"))
+        })?;
+    }
+    let numero = |i: usize, nome: &str| match col[i] {
+        "" => Ok(None),
+        v => v
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| ErroParse(format!("coluna {nome} não é número: {v:?}"))),
+    };
+    Ok(Some(PerformanceOnu {
+        ont_idx: aid.to_string(),
+        intervalo: "current-interval",
+        lost_frags_down: numero(1, "lost frags-down")?,
+        lost_frags_up: numero(2, "lost frags-up")?,
+        receive_frags: numero(3, "receive-frags")?,
+        transmit_frags: numero(4, "transmit-frags")?,
+        receive_blocks: numero(5, "receive-blocks")?,
+        transmit_blocks: numero(6, "transmit-blocks")?,
+        bad_headers: numero(7, "bad headers")?,
     }))
 }
 
@@ -656,6 +700,45 @@ mod tests {
         let vazio = OPERACIONAL.replace("unspecified-other      dying-gasp", "                       dying-gasp");
         let d = parse_operational_data(&vazio, "1/1/1/1/9").unwrap().unwrap();
         assert_eq!((d.last_restart_reason, d.down_reason.as_deref()), (None, Some("dying-gasp")));
+    }
+
+    const TC: &str = include_str!("../fixtures/tc_current_interval.txt");
+
+    #[test]
+    fn tc_le_os_sete_contadores_com_cabecalho_de_duas_linhas_e_alarme_depois_do_prompt() {
+        assert!(TC.contains("alarm occurred"));
+        let p = parse_tc_current_interval(TC, "1/1/1/1/9").unwrap().expect("1 linha");
+        assert_eq!(
+            p,
+            PerformanceOnu {
+                ont_idx: "1/1/1/1/9".into(),
+                intervalo: "current-interval",
+                lost_frags_down: Some(0),
+                lost_frags_up: Some(0),
+                receive_frags: Some(4846),
+                transmit_frags: Some(2463),
+                receive_blocks: Some(126662),
+                transmit_blocks: Some(10876),
+                bad_headers: Some(0),
+            }
+        );
+    }
+
+    #[test]
+    fn tc_coluna_vazia_vira_none_e_sem_linha_nao_inventa() {
+        let vazio = TC.replace("4846    2463", "        2463");
+        let p = parse_tc_current_interval(&vazio, "1/1/1/1/9").unwrap().unwrap();
+        assert_eq!((p.receive_frags, p.transmit_frags, p.bad_headers), (None, Some(2463), Some(0)));
+
+        assert_eq!(
+            parse_tc_current_interval("current-interval count : 0\n", "1/1/1/1/9").unwrap(),
+            None
+        );
+        // outra ONT, texto de erro, outra tabela e valor não numérico não passam
+        assert!(parse_tc_current_interval(TC, "1/1/1/1/8").is_err());
+        assert!(parse_tc_current_interval("Error : instance does not exist", "1/1/1/1/9").is_err());
+        assert!(parse_tc_current_interval("previous-interval count : 0\n", "1/1/1/1/9").is_err());
+        assert!(parse_tc_current_interval(&TC.replace("126662", "n/a   "), "1/1/1/1/9").is_err());
     }
 
     #[test]

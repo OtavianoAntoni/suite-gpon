@@ -249,6 +249,11 @@ pub enum CanonicalCmd {
     GetOnuOperationalData {
         onu: OnuId,
     },
+    /// Contadores TC do intervalo corrente de **uma** ONT (§1.3 nº 17). Sem janela: o NE só tem
+    /// comando medido para o intervalo corrente.
+    GetPerformance {
+        onu: OnuId,
+    },
     /// Um perfil pelo nome exato (§1.3 nº 13).
     GetProfile {
         source: SourceId,
@@ -295,6 +300,7 @@ impl CanonicalCmd {
             Self::ListAlarms { .. } => "list_alarms",
             Self::GetOnuOptical { .. } => "get_onu_optical",
             Self::GetProfile { .. } => "get_profile",
+            Self::GetPerformance { .. } => "get_performance",
             Self::ExportInventory { .. } => "export_inventory",
             Self::AuthorizeOnu { .. } => "authorize_onu",
             Self::DeauthorizeOnu { .. } => "deauthorize_onu",
@@ -360,6 +366,7 @@ mod tests {
         let casos = [
             (CanonicalCmd::GetOnuOptical { onu: OnuId::novo("ont-1-1-5-16-5") }, "get_onu_optical"),
             (CanonicalCmd::GetOnuOperationalData { onu: OnuId::novo("ont-1-1-1-1-9") }, "get_onu"),
+            (CanonicalCmd::GetPerformance { onu: OnuId::novo("ont-1-1-1-1-9") }, "get_performance"),
             (
                 CanonicalCmd::GetProfile {
                     source: SourceId::novo("f"),
