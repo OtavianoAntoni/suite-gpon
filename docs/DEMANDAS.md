@@ -18,10 +18,23 @@ da rede interna que conecta à nossa ONU) `show vlan bridge-port-fdb | match exa
 apareceu em outras ajudas (`ont index`), a forma `match exact:<posição>` é a que o dono cita e
 precisa ser confirmada pela ajuda antes de executar (R2).
 
-**Medição enfileirada:** `prompt-19-medir-fdb-onu.md` (evidência a sair em
-`cli-fdb-20261224/`): ajuda de `show vlan bridge-port-fdb ?` → no máximo 2 execuções, só na ONT
-`1/1/1/1/9`, teto de 200 KB, aborta em `SARB`/lentidão. Uma sessão por vez nesta OLT: rodar depois
-da rodada de PM/serviço/tarefas.
+**Medição feita (24/12, autorizada; 1 login, 3 ajudas + 2 leituras, `logout` enviado, sem `SARB`) —**
+evidência `suite-gpon-evidence/cli-fdb-20261224/`, nota
+`dev/claude-coordenador/notas/medicao-cli-fdb-20261224.md`:
+
+- **Comando que funciona:** `show vlan bridge-port-fdb 1/1/1/1/9/14/1` — rack/shelf/slot/pon/ont/**
+slot-uni/porta**. O filtro `| match exact:1/1/1/1/9/14/1` funciona mas é redundante (corta cabeçalho
+  e `count`).
+- **Campos (sem `detail`):** `port | vlan-id | mac | fdb-id | status | vmac`; rodapé
+  `bridge-port-fdb count : N`. Para essa ONT: N = 1, 809 B, 3,4 s. Não há coluna de idade.
+- **Limite medido:** a ONT é `act-ont-type hgu` (roteando, `plnd-var RTR`), então `/14/1` é a porta
+  virtual (VEIP) e o MAC visto é o **da WAN da própria ONT/roteador** — não os aparelhos da LAN do
+  cliente. Para ver o equipamento atrás da ONU seria preciso ONT em **bridge** (`/1/N` por porta
+  eth) — não testado. `detail`/`xml` também não testados.
+- **O que falta para implementar:** saber o **índice do bridge port** de cada ONU (hoje só se
+  descobriu por inferência do tipo `hgu`); é a mesma lacuna de `list_services` — próximo candidato
+  medido pela ajuda: `info configure bridge port <AID>`.
+- Desvio de R2 registrado: a web não tem doc do comando; a sintaxe veio da ajuda do próprio NE.
 
 **Canal alternativo (AMS):** entre os 132 atributos SMA há os de FDB —
 `extendUserPortFdbUserAddress` nos objetos `gponL2VlanPortVlanCurrentMac`,
