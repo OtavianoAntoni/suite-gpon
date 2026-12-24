@@ -264,6 +264,30 @@ export type PerfilDto = {
 	detalhe: string;
 };
 
+/** `get_onu_optical`. `null` = o NE não informou (não é zero). */
+export type OpticaDto = {
+	onu: string;
+	ont_idx: string;
+	rx_dbm: number | null;
+	tx_dbm: number | null;
+	temperatura_c: number | null;
+	tensao_v: number | null;
+	laser_bias: number | null;
+	olt_rx_dbm: number | null;
+	modulo: string;
+};
+
+/** Cadastro de fonte ao vivo como está em disco — **sem segredo**. Preenche o "editar". */
+export type ConfigFonteAoVivo = {
+	id: string;
+	rotulo: string;
+	host: string;
+	olt_id: string;
+	olt_modelo: string;
+	cli_usuario: string;
+	tl1_usuario: string | null;
+};
+
 /** `get_onu_auth_mode` (`modo`: sn | loid | password | none). */
 export type ModoAuthDto = {
 	onu: string;
@@ -325,6 +349,15 @@ export type Ponte = {
 	perfis(fonte: string, kind?: string): Promise<PerfilDto[]>;
 	modoAuth(fonte: string, onu: string): Promise<ModoAuthDto>;
 	exportarInventario(fonte: string): Promise<InventarioDto>;
+	/** `get_onu_optical`: uma leitura no NE por chamada. */
+	optica(fonte: string, onu: string): Promise<OpticaDto>;
+	/** `get_profile`: um perfil pelo tipo e nome exato. */
+	perfil(fonte: string, kind: string, nome: string): Promise<PerfilDto>;
+	/** Cadastro salvo (sem senha) de uma fonte ao vivo. */
+	configFonteAoVivo(id: string): Promise<ConfigFonteAoVivo>;
+	/** Apaga cadastro **e** senha do cofre; falha não altera nada. */
+	removerFonteAoVivo(id: string): Promise<void>;
+	removerFonteAms(id: string): Promise<void>;
 };
 
 async function real<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
@@ -369,7 +402,12 @@ export const ponte: Ponte = {
 	testarConexao: (fonte) => real<ConectividadeDto>('testar_conexao', { fonte }),
 	perfis: (fonte, kind) => real<PerfilDto[]>('listar_perfis', { fonte, kind: kind ?? null }),
 	modoAuth: (fonte, onu) => real<ModoAuthDto>('modo_auth_onu', { fonte, onu }),
-	exportarInventario: (fonte) => real<InventarioDto>('exportar_inventario', { fonte })
+	exportarInventario: (fonte) => real<InventarioDto>('exportar_inventario', { fonte }),
+	optica: (fonte, onu) => real<OpticaDto>('optica_onu', { fonte, onu }),
+	perfil: (fonte, kind, nome) => real<PerfilDto>('perfil', { fonte, kind, nome }),
+	configFonteAoVivo: (id) => real<ConfigFonteAoVivo>('config_fonte_ao_vivo', { id }),
+	removerFonteAoVivo: (id) => real<void>('remover_fonte_ao_vivo', { id }),
+	removerFonteAms: (id) => real<void>('remover_fonte_ams', { id })
 };
 
 /** Ponte usada pela tela: a real dentro do app, a de demonstração no navegador. */

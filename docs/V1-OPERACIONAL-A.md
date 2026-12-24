@@ -11,8 +11,11 @@ depois. Os outros NEs (B/C/D) continuam só no mock.
 | Cadastro de fonte real pela tela (host, OLT, usuário/senha CLI e TL1) | Escritas (`reset_onu`, `set_onu_description`, `authorize_onu`, `deauthorize_onu`) |
 | Árvore NE > Rack > Subrack > Slot > PON > ONU, sob demanda | Análise de massiva por hora de queda (o NE não informa hora de queda) |
 | PON: lista de ONUs (`list_onus` por PON), detalhe da ONU (`get_onu`), detalhe da OLT | Busca global por SN/ALIAS (`find_onu_by_sn`), export de inventário |
-| Alarmes (`list_alarms`) | Óptica da ONU (`get_onu_optical`), perfis de QoS na tela |
-| Teste de login no cadastro + "reconectar" | Remoção de fonte cadastrada |
+| Alarmes (`list_alarms`) | `list_services` / `get_performance` / histórico de registro / tarefas / backup (sem comando medido — a tela diz o motivo; ver `docs/MEDICAO-PENDENTE-A.md`) |
+| Óptica da ONU (`get_onu_optical`, 24/12) e `get_profile` (mesma fonte de `list_profiles`) | Remoção de fixture embutida (as ao vivo e AMS já podem ser removidas) |
+| Teste de login no cadastro + "reconectar" | |
+| Remover e editar (recadastrar) fonte ao vivo e servidor AMS (24/12) | |
+| Reconexão automática: **uma** tentativa na próxima operação quando a sessão já autenticada cai (nunca após recusa de login) | |
 
 ## Entradas
 
@@ -54,7 +57,9 @@ depois. Os outros NEs (B/C/D) continuam só no mock.
 | `list_onus` | CLI 23 | `show equipment ont status pon <r>/<sr>/<slot>/<pon> xml` | medido 23/12 (11 ONTs em 1/1/1/1; buracos de OID) |
 | `get_onu` | TL1 1023 | `RTRV-ONT::ONT-r-s-slot-pon-ont::;` (exige `ACT-USER`) | medido 22/12, fixture `rtrv_ont.txt` |
 | `list_alarms` | TL1 1023 | `RTRV-ALM-ALL::ALL:::MN,,NSA;` (exceção medida da R1) | medido 22/12, fixture `rtrv_alm_all.txt` |
-| `list_profiles` | CLI 23 | `info configure qos profiles bandwidth|shaper flat` | medido 23/12 (adaptador; sem tela na v1) |
+| `list_profiles` | CLI 23 | `info configure qos profiles bandwidth|shaper flat` | medido 23/12 |
+| `get_profile` | CLI 23 | mesma fonte, filtrada pelo nome exato (24/12; sem comando novo) | fixture + teste `get_profile_acha_pelo_nome_exato_ou_diz_que_nao_achou` |
+| `get_onu_optical` | CLI 23 | `show equipment ont optics <rack>/<shelf>/<slot>/<pon>/<ont> xml` | medido 23/12; ligado em 24/12 (contrato, transporte, app, tela); XML sem `instance` = `FalhaDoNe` |
 | `find_onu_by_sn`, `export_inventory`, `get_onu_auth_mode` | — | `NaoSuportado` | exigiria varrer PONs (R1) / `AUTHTYPE` é da PON |
 | 4 escritas | — | `NaoSuportado` + recusa explícita | playbook documentado, nunca executado |
 
@@ -100,5 +105,7 @@ O que o NE real ensinou (virou código): login TL1 exige `T` + `ACT-USER` (senã
 `act-user` em minúsculas, alarme autônomo pode engolir a linha do comando (o transporte repete a
 leitura **uma** vez), janela de silêncio de 2,5 s.
 
-**Não testado ao vivo:** a janela Tauri (cadastro pela tela) contra NE real e o "reconectar" após
-sessão caída; no NE que só tem CLI a porta 1023 estava filtrada (timeout, como em 22/12).
+**Não testado ao vivo:** a janela Tauri (cadastro pela tela) contra NE real, o "reconectar" e a reconexão
+automática após sessão caída, a óptica por telnet (contrato/parser/app/tela provados só com fixture; não se sabe o
+que o NE devolve para ONT offline), e remover/editar fonte; no NE que só tem CLI a porta 1023 estava filtrada
+(timeout, como em 22/12).

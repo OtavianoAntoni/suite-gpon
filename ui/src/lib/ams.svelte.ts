@@ -46,6 +46,19 @@ export async function atualizarEstado() {
 	}
 }
 
+/** Tira da tela um servidor já removido no núcleo; se era o ativo, limpa a seleção. */
+export function esquecerServidor(id: string) {
+	ams.servidores = ams.servidores.filter((s) => s.id !== id);
+	if (ams.sel !== id) return;
+	geracao++;
+	ams.sel = null;
+	ams.olts = [];
+	ams.olt = null;
+	ams.filtro = '';
+	ams.erro = null;
+	ams.lendo = false;
+}
+
 function ativar(id: string) {
 	ams.sel = id;
 	ams.olts = [];

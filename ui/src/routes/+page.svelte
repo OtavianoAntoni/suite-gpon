@@ -6,7 +6,7 @@
 	 * tarefas no rodapé, "Find by..." na barra superior. Todo dado vem do Rust por `ponte`; fora do
 	 * Tauri a tela entra em modo demonstração e **avisa**.
 	 */
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { alternarTema, tema } from '#lib/theme.svelte';
 	import {
 		csvDasQuedas,
@@ -30,6 +30,7 @@
 		type ModuloInfo,
 		type Onu,
 		type Operacao,
+		type OpticaDto,
 		type Olt,
 		type OltDetalhe,
 		type PerfilDto,
@@ -77,6 +78,11 @@
 		tl1_usuario: '',
 		tl1_senha: ''
 	});
+	/** Id da fonte ao vivo em edição; `null` = o formulário é de cadastro novo. */
+	let editandoFonte = $state<string | null>(null);
+	let campoSenhaCli = $state<HTMLInputElement>();
+	/** Confirmação de remoção em aberto (uma por vez). */
+	let remocaoFonte = $state<{ id: string; enviando: boolean; erro?: string } | null>(null);
 
 	let fontes = $state<Fonte[]>([]);
 	let oltas = $state<Record<string, Olt[]>>({});
@@ -157,8 +163,56 @@
 	let modoAutenticacao = $state<{ chave: string; lendo: boolean; dto?: ModoAuthDto; erro?: string } | null>(null);
 	let chavePerfis = $derived(`${fonteSel?.id}|${tipoPerfil}`);
 	let chaveAuth = $derived(`${fonteSel?.id}|${onuSel?.id}`);
+	let optica = $state<{ chave: string; lendo: boolean; dto?: OpticaDto; erro?: string } | null>(null);
+	/** Só a resposta do último pedido de óptica vale. */
+	let pedidoOptica = 0;
+	/** Detalhe do perfil clicado; `lista` = a chave da listagem de onde ele saiu. */
+	let perfilDetalhe = $state<{
+		lista: string;
+		nome: string;
+		lendo: boolean;
+		dto?: PerfilDto;
+		erro?: string;
+	} | null>(null);
 
 	const motivoDe = (e: unknown) => String(e).replace(/^Error:\s*/, '');
+
+	/**
+	 * `get_onu_optical` da ONU aberta. É comando no NE: só roda quando o operador abre a ONU ou
+	 * pede de novo — nunca em `$effect` nem em laço.
+	 */
+	async function lerOptica() {
+		if (!ponte || !fonteSel || !onuSel) return;
+		const fonte = fonteSel.id;
+		const onu = onuSel.id;
+		const chave = `${fonte}|${onu}`;
+		if (optica?.chave === chave && optica.lendo) return;
+		const meu = ++pedidoOptica;
+		optica = { chave, lendo: true };
+		try {
+			const dto = await ponte.optica(fonte, onu);
+			if (meu === pedidoOptica) optica = { chave, lendo: false, dto };
+		} catch (e) {
+			if (meu !== pedidoOptica) return;
+			optica = { chave, lendo: false, erro: motivoDe(e) };
+			registrar(`óptica de ${onu}: ${motivoDe(e)}`, 'erro');
+		}
+	}
+
+	async function verPerfil(kind: string, nome: string) {
+		if (!ponte || !fonteSel) return;
+		const lista = chavePerfis;
+		perfilDetalhe = { lista, nome, lendo: true };
+		// Só a resposta do perfil ainda escolhido vale.
+		const vale = () => perfilDetalhe?.lista === lista && perfilDetalhe.nome === nome;
+		try {
+			const dto = await ponte.perfil(fonteSel.id, kind, nome);
+			if (vale()) perfilDetalhe = { lista, nome, lendo: false, dto };
+		} catch (e) {
+			if (vale()) perfilDetalhe = { lista, nome, lendo: false, erro: motivoDe(e) };
+			registrar(`perfil ${nome}: ${motivoDe(e)}`, 'erro');
+		}
+	}
 
 	async function testarConexao(fonte: string) {
 		if (!ponte) return;
@@ -191,6 +245,7 @@
 		if (!ponte || !fonteSel) return;
 		const chave = chavePerfis;
 		perfis = { chave, lendo: true };
+		perfilDetalhe = null;
 		try {
 			const itens = await ponte.perfis(fonteSel.id, tipoPerfil);
 			perfis = { chave, lendo: false, itens };
@@ -499,6 +554,7 @@
 		onuSel = o;
 		area = 'inventario';
 		vista = 'fonte';
+		void lerOptica();
 	}
 
 	/**
@@ -510,6 +566,7 @@
 		area = 'inventario';
 		try {
 			onuSel = await ponte.detalheOnu(fonteSel.id, id);
+			void lerOptica();
 		} catch (e) {
 			registrar(`abrir ONU ${id}: ${e}`, 'erro');
 		}
@@ -685,21 +742,14 @@
 				tl1_usuario: formFonte.tl1_usuario.trim() || undefined,
 				tl1_senha: formFonte.tl1_senha || undefined
 			});
-			formFonte = {
-				id: '',
-				rotulo: '',
-				host: '',
-				olt_id: '',
-				olt_modelo: '7360 ISAM FX-8',
-				cli_usuario: '',
-				cli_senha: '',
-				tl1_usuario: '',
-				tl1_senha: ''
-			};
-			mostrandoFonte = false;
+			const editada = editandoFonte !== null;
+			fecharFormFonte();
 			vista = 'fonte';
 			fontes = await ponte.fontes();
-			registrar(`fonte ao vivo '${f.rotulo}' conectada (${f.protocolo})`);
+			registrar(`fonte ao vivo '${f.rotulo}' ${editada ? 'regravada e ' : ''}conectada (${f.protocolo})`);
+			// Id repetido substitui o cadastro: o que foi lido pela sessão anterior não vale mais.
+			esquecerLeituras(f.id);
+			avisos = avisos.filter((a) => !a.startsWith(`fonte '${f.id}' `));
 			await abrirFonte(f);
 		} catch (e) {
 			erroFonte = String(e).replace(/^Error:\s*/, '');
@@ -707,6 +757,116 @@
 		} finally {
 			salvandoFonte = false;
 		}
+	}
+
+	function fecharFormFonte() {
+		formFonte = {
+			id: '',
+			rotulo: '',
+			host: '',
+			olt_id: '',
+			olt_modelo: '7360 ISAM FX-8',
+			cli_usuario: '',
+			cli_senha: '',
+			tl1_usuario: '',
+			tl1_senha: ''
+		};
+		editandoFonte = null;
+		erroFonte = null;
+		mostrandoFonte = false;
+	}
+
+	/** Reabre o formulário com o cadastro salvo; as senhas ficam vazias (não saem do cofre). */
+	async function editarFonte(id: string) {
+		if (!ponte || salvandoFonte) return;
+		remocaoFonte = null;
+		try {
+			const c = await ponte.configFonteAoVivo(id);
+			erroFonte = null;
+			formFonte = {
+				id: c.id,
+				rotulo: c.rotulo,
+				host: c.host,
+				olt_id: c.olt_id,
+				olt_modelo: c.olt_modelo,
+				cli_usuario: c.cli_usuario,
+				cli_senha: '',
+				tl1_usuario: c.tl1_usuario ?? '',
+				tl1_senha: ''
+			};
+			editandoFonte = c.id;
+			mostrandoFonte = true;
+			await tick();
+			// O foco também rola a árvore até o formulário.
+			campoSenhaCli?.focus();
+		} catch (e) {
+			registrar(`editar '${id}': ${motivoDe(e)}`, 'erro');
+		}
+	}
+
+	/** Joga fora o que a tela leu de uma fonte (removida ou recadastrada). */
+	function esquecerLeituras(id: string) {
+		const selecionada = fonteSel?.id === id;
+		for (const o of oltas[id] ?? []) {
+			delete pons[o.id];
+			delete aberto[o.id];
+		}
+		delete oltas[id];
+		// O cache de ONUs é por caminho da PON, sem a fonte: só sobrevive a PON aberta em outra fonte.
+		const atual =
+			!selecionada && ponSel
+				? caminhoPon(ponSel.rack, ponSel.subrack, ponSel.slot, ponSel.porta)
+				: null;
+		onus = atual && onus[atual] ? { [atual]: onus[atual] } : {};
+		delete conexoes[id];
+		delete exportacoes[id];
+		busca = null;
+		erroBusca = null;
+		alarmes = [];
+		alarmesModulo = undefined;
+		if (!selecionada) return;
+		oltSel = null;
+		ponSel = null;
+		onuSel = null;
+		oltDetalhe = null;
+		massiva = null;
+		perfis = null;
+		perfilDetalhe = null;
+		modoAutenticacao = null;
+		pedidoOptica++;
+		optica = null;
+		previa = null;
+		confirmacao = null;
+		erroEscrita = null;
+		editandoDesc = false;
+		mostrandoAutorizar = false;
+	}
+
+	/** Apaga cadastro e senha. Só mexe na tela depois que o núcleo confirmar. */
+	async function removerFonte(id: string) {
+		if (!ponte || remocaoFonte?.enviando) return;
+		remocaoFonte = { id, enviando: true };
+		try {
+			await ponte.removerFonteAoVivo(id);
+		} catch (e) {
+			remocaoFonte = { id, enviando: false, erro: motivoDe(e) };
+			registrar(`remover '${id}': ${motivoDe(e)}`, 'erro');
+			return;
+		}
+		remocaoFonte = null;
+		if (editandoFonte === id) fecharFormFonte();
+		esquecerLeituras(id);
+		delete aberto[id];
+		if (fonteSel?.id === id) fonteSel = null;
+		fontes = fontes.filter((f) => f.id !== id);
+		avisos = avisos.filter((a) => !a.startsWith(`fonte '${id}' `));
+		registrar(`fonte '${id}' removida (cadastro e senha do cofre)`);
+	}
+
+	function servidorRemovido(id: string) {
+		avisos = avisos.filter((a) => !a.startsWith(`fonte AMS '${id}' `));
+		vista = 'fonte';
+		registrar(`servidor AMS '${id}' removido (cadastro e senha do cofre)`);
 	}
 
 	/** Reconecta fonte ao vivo sem sessão (login falhou no start ou a sessão caiu). */
@@ -939,7 +1099,40 @@
 								<button class="link" onclick={() => exportarInventario(f.id)} disabled={exportacoes[f.id]?.exportando}>
 									{exportacoes[f.id]?.exportando ? 'exportando…' : 'exportar inventário'}
 								</button>
+								{#if f.ao_vivo}
+									<button class="link" onclick={() => editarFonte(f.id)} disabled={salvandoFonte}>
+										editar
+									</button>
+									<button
+										class="link"
+										onclick={() => (remocaoFonte = { id: f.id, enviando: false })}
+										disabled={salvandoFonte || remocaoFonte?.enviando}>remover</button
+									>
+								{/if}
 							</div>
+							{#if remocaoFonte?.id === f.id}
+								<div class="retorno" role="alertdialog" aria-label="Confirmar remoção da fonte">
+									<p>
+										remover “{f.rotulo}”? Apaga o cadastro <b>e</b> as senhas (CLI e TL1) do cofre
+										do Windows. Não dá para desfazer.
+									</p>
+									<div class="acoes">
+										<button
+											class="perigo"
+											disabled={remocaoFonte.enviando}
+											onclick={() => removerFonte(f.id)}
+										>
+											{remocaoFonte.enviando ? 'removendo…' : 'remover cadastro e senha'}
+										</button>
+										<button disabled={remocaoFonte.enviando} onclick={() => (remocaoFonte = null)}>
+											cancelar
+										</button>
+									</div>
+									{#if remocaoFonte.erro}
+										<div class="falha" role="alert">{remocaoFonte.erro}</div>
+									{/if}
+								</div>
+							{/if}
 							{#if conexoes[f.id] && !conexoes[f.id].testando}
 								{@const c = conexoes[f.id]}
 								<div class="retorno" role="status">
@@ -1052,18 +1245,35 @@
 				</ul>
 				{#if !demo}
 					<div class="fonte-nova">
-						<button class="link" onclick={() => (mostrandoFonte = !mostrandoFonte)}>
+						<button
+							class="link"
+							disabled={salvandoFonte}
+							onclick={() => (mostrandoFonte ? fecharFormFonte() : (mostrandoFonte = true))}
+						>
 							{mostrandoFonte ? 'cancelar' : '＋ fonte ao vivo (Nokia)'}
 						</button>
 						{#if mostrandoFonte}
 							<form class="form-fonte" onsubmit={(e) => (e.preventDefault(), conectarFonteAoVivo())}>
-								<input bind:value={formFonte.id} placeholder="id (ex.: olt-1)" class="mono" />
+								{#if editandoFonte}
+									<p class="nota">
+										editando “{editandoFonte}” (mesmo id). <b>Digite as senhas de novo</b> para
+										regravar: elas não são exibidas. Apagar o usuário TL1 remove o TL1.
+									</p>
+								{/if}
+								<input
+									bind:value={formFonte.id}
+									placeholder="id (ex.: olt-1)"
+									aria-label="id"
+									class="mono"
+									readonly={editandoFonte !== null}
+								/>
 								<input bind:value={formFonte.rotulo} placeholder="rótulo" />
 								<input bind:value={formFonte.host} placeholder="host / IP" class="mono" />
 								<input bind:value={formFonte.olt_id} placeholder="id da OLT" class="mono" />
 								<input bind:value={formFonte.olt_modelo} placeholder="modelo" />
 								<input bind:value={formFonte.cli_usuario} placeholder="usuário CLI (telnet 23)" />
 								<input
+									bind:this={campoSenhaCli}
 									bind:value={formFonte.cli_senha}
 									placeholder="senha CLI"
 									type="password"
@@ -1086,7 +1296,7 @@
 										!formFonte.cli_senha ||
 										!formFonte.olt_id.trim()}
 								>
-									{salvandoFonte ? 'conectando…' : 'conectar e listar'}
+									{salvandoFonte ? 'conectando…' : editandoFonte ? 'regravar e conectar' : 'conectar e listar'}
 								</button>
 								<p class="nota">
 									o login é feito uma vez — cada login CLI gera alarme no AMS. A senha vai para o
@@ -1167,7 +1377,11 @@
 
 			<!-- Fica montado (só escondido) para não perder OLT escolhida e resultado ao trocar de área. -->
 			<div hidden={area !== 'inventario' || vista !== 'ams'}>
-				<PainelAms aoCredenciais={(s) => dialogoServidor?.abrir(s)} />
+				<PainelAms
+					aoCredenciais={(s) => dialogoServidor?.abrir(s)}
+					aoEditar={(s) => dialogoServidor?.abrir(s, true)}
+					aoRemover={servidorRemovido}
+				/>
 			</div>
 
 			{#if area === 'inventario' && vista === 'fonte'}
@@ -1421,9 +1635,28 @@
 							contrato da Fase 1 — dependem de operação de Fase 2 (perfis aplicados na ONU e tabela
 							MAC). A tela não inventa esses campos.
 						</p>
-						<p class="nota">
-							nível óptico não está na Fase 1: é o primeiro item da Fase 2 (em C a evidência é <code>P</code>).
-						</p>
+
+						<h2 class="secao">Óptica</h2>
+						{@render origem(fonteSel?.modulo, 'get_onu_optical')}
+						{#if optica?.chave !== chaveAuth}
+							<button class="link" onclick={lerOptica}>ler óptica</button>
+						{:else if optica.lendo}
+							<p class="vazio">lendo óptica…</p>
+						{:else if optica.dto}
+							{@const o = optica.dto}
+							<dl class="campos">
+								<div><dt>Rx (dBm)</dt><dd>{o.rx_dbm ?? 'não informado'}</dd></div>
+								<div><dt>Tx (dBm)</dt><dd>{o.tx_dbm ?? 'não informado'}</dd></div>
+								<div><dt>Temperatura (°C)</dt><dd>{o.temperatura_c ?? 'não informado'}</dd></div>
+								<div><dt>Tensão (V)</dt><dd>{o.tensao_v ?? 'não informado'}</dd></div>
+								<div><dt>Laser bias (valor do NE)</dt><dd>{o.laser_bias ?? 'não informado'}</dd></div>
+								<div><dt>Rx na OLT (dBm)</dt><dd>{o.olt_rx_dbm ?? 'não informado'}</dd></div>
+							</dl>
+							<button class="link" onclick={lerOptica}>ler de novo</button>
+						{:else}
+							<p class="erro-linha" role="alert">não foi possível ler a óptica: {optica.erro}</p>
+							<button class="link" onclick={lerOptica}>tentar de novo</button>
+						{/if}
 
 						{#if aoVivo}
 							<p class="nota">leitura ao vivo — escrita desligada nesta versão.</p>
@@ -1582,10 +1815,34 @@
 						<thead><tr><th>nome</th><th>detalhe</th></tr></thead>
 						<tbody>
 							{#each perfis.itens as p, i (i)}
-								<tr><td class="mono">{p.nome}</td><td>{p.detalhe}</td></tr>
+								<tr class="clicavel" onclick={() => verPerfil(p.tipo, p.nome)}>
+									<!-- o clique (ou Enter) no botão sobe para a linha: uma consulta só -->
+									<td class="mono"><button class="link sem-margem">{p.nome}</button></td>
+									<td>{p.detalhe}</td>
+								</tr>
 							{/each}
 						</tbody>
 					</table>
+					{#if perfilDetalhe?.lista === chavePerfis}
+						<section class="detalhe">
+							<h2 class="secao">Perfil {perfilDetalhe.nome}</h2>
+							{#if perfilDetalhe.lendo}
+								<p class="vazio">lendo perfil…</p>
+							{:else if perfilDetalhe.dto}
+								{@render origem(fonteSel?.modulo, 'get_profile')}
+								<dl class="campos">
+									<div><dt>nome</dt><dd class="mono">{perfilDetalhe.dto.nome}</dd></div>
+									<div><dt>tipo</dt><dd>{perfilDetalhe.dto.tipo}</dd></div>
+									<div>
+										<dt>versão / detalhe</dt>
+										<dd>{perfilDetalhe.dto.detalhe || 'não informado'}</dd>
+									</div>
+								</dl>
+							{:else}
+								<p class="erro-linha" role="alert">não foi possível ler o perfil: {perfilDetalhe.erro}</p>
+							{/if}
+						</section>
+					{/if}
 				{/if}
 			{/if}
 		</main>

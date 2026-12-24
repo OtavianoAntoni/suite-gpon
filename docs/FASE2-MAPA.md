@@ -46,6 +46,15 @@ separadas — são 17 operações canônicas de fato.
 Hoje `CanonicalCmd` tem **16** variantes (exatamente a Fase 1) e `CanonicalResult` tem **12** —
 não existe variante para óptica, histórico de registro, serviços, performance, tarefas nem backup.
 
+> **Atualização 24/12/2026 (parcial):** os itens 8 e 9 desta seção estão **feitos** — `GetOnuOptical` e
+> `GetProfile` existem no contrato, no `CliTransport`, no mock, em `gpon-app` e como comando Tauri
+> (`optica_onu`, `perfil`); `CanonicalResult` foi a 14 variantes (ganhou `Optical(OpticaOnu)` e
+> `Profile(Profile)`) e perdeu `Eq` por causa do `f32`. As recusas do módulo A agora levam motivo
+> (`app::ne::motivo_nao_suportado`) em todos os caminhos de transporte. O resto da tabela continua
+> como está: `list_services`, `get_performance`, histórico, tarefas, backup e escritas seguem
+> `NaoSuportado` — a pesquisa web R2 de 24/12 só achou **indício de terceiro** para elas, sem manual
+> oficial da release R6.x. Detalhe em `docs/DECISOES.md` (2026-12-24 (2)).
+
 ## 3. Trabalho **offline** (dá para fazer sem tocar em NE) — detalhado
 
 ### 3.1 Contrato e tipos (`crates/transport`)

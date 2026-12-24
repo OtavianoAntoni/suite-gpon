@@ -9,13 +9,46 @@
 	import {
 		ams,
 		atualizarEstado,
+		esquecerServidor,
 		oltsFiltradas,
 		reconectarServidor,
 		servidorAtivo
 	} from '#lib/ams.svelte';
-	import { ponteAms, type BuscaAms, type CriterioAms, type FonteAms, type OntAms } from '#lib/ipc';
+	import {
+		ponte,
+		ponteAms,
+		type BuscaAms,
+		type CriterioAms,
+		type FonteAms,
+		type OntAms
+	} from '#lib/ipc';
 
-	let { aoCredenciais }: { aoCredenciais: (servidor: FonteAms) => void } = $props();
+	let {
+		aoCredenciais,
+		aoEditar,
+		aoRemover
+	}: {
+		aoCredenciais: (servidor: FonteAms) => void;
+		aoEditar: (servidor: FonteAms) => void;
+		aoRemover: (id: string) => void;
+	} = $props();
+
+	/** Confirmação de remoção em aberto; vale só para o servidor do `id`. */
+	let remocao = $state<{ id: string; enviando: boolean; erro?: string } | null>(null);
+
+	async function remover(id: string) {
+		if (remocao?.enviando) return;
+		remocao = { id, enviando: true };
+		try {
+			await ponte.removerFonteAms(id);
+		} catch (e) {
+			remocao = { id, enviando: false, erro: texto(e) };
+			return;
+		}
+		remocao = null;
+		esquecerServidor(id);
+		aoRemover(id);
+	}
 
 	let criterio = $state<CriterioAms>('serial');
 	let termo = $state('');
@@ -120,6 +153,23 @@
 				>reconectar</button
 			>
 			<button class="link" onclick={() => aoCredenciais(servidor)}>credenciais</button>
+			<button class="link" onclick={() => aoEditar(servidor)}>editar</button>
+			<button class="link" onclick={() => (remocao = { id: servidor.id, enviando: false })}
+				>remover</button
+			>
+			{#if remocao?.id === servidor.id}
+				<div class="confirmacao" role="alertdialog" aria-label="Confirmar remoção do servidor">
+					<p>
+						remover “{servidor.rotulo}”? Apaga o cadastro <b>e</b> a senha guardada no cofre do
+						Windows. Não dá para desfazer.
+					</p>
+					<button class="perigo" disabled={remocao.enviando} onclick={() => remover(servidor.id)}>
+						{remocao.enviando ? 'removendo…' : 'remover cadastro e senha'}
+					</button>
+					<button disabled={remocao.enviando} onclick={() => (remocao = null)}>cancelar</button>
+					{#if remocao.erro}<p class="falha" role="alert">{remocao.erro}</p>{/if}
+				</div>
+			{/if}
 			{#if servidor.motivo}
 				<p class="falha">
 					{servidor.motivo}
@@ -266,6 +316,18 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 8px;
+	}
+	.confirmacao {
+		flex-basis: 100%;
+		border-top: 1px solid var(--cor-borda);
+		padding-top: 6px;
+	}
+	.confirmacao p {
+		margin: 0 0 6px;
+	}
+	button.perigo {
+		color: #b91c1c;
+		border-color: #b91c1c;
 	}
 	input,
 	select,

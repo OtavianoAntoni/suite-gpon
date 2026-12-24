@@ -6,7 +6,7 @@
 use gpon_app::ams::{
     BuscaAmsDto, FonteAmsDto, FonteAmsEntrada, OltAmsDto, OntAmsDto,
 };
-use gpon_app::ao_vivo::FonteAoVivoEntrada;
+use gpon_app::ao_vivo::{ConfigAoVivo, FonteAoVivoEntrada};
 use gpon_app::ne::{
     self, Aplicacao, AlarmeDto, AuditoriaDto, BuscaDto, CofreDto, ConectividadeDto, ConfirmacaoDto,
     FonteDto, InventarioDto, MassivaDto, ModoAuthDto, OltDetalheDto, OltDto, OnuDto, OpticaDto,
@@ -127,7 +127,7 @@ pub fn listar_perfis(
 }
 
 /// `get_profile` — um perfil pelo tipo e nome exato.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn perfil(
     app: tauri::State<'_, Aplicacao>,
     fonte: String,
@@ -137,8 +137,9 @@ pub fn perfil(
     ne::perfil_de(&*app, &fonte, &kind, &nome)
 }
 
-/// `get_onu_optical` — óptica de uma ONU.
-#[tauri::command]
+/// `get_onu_optical` — óptica de uma ONU. `async`: é lida ao abrir a ONU e não pode congelar a
+/// janela enquanto o NE responde.
+#[tauri::command(async)]
 pub fn optica_onu(
     app: tauri::State<'_, Aplicacao>,
     fonte: String,
@@ -220,6 +221,30 @@ pub fn reconectar_fonte_ao_vivo(
     app.reconectar_fonte_ao_vivo(&id)
 }
 
+/// Cadastro salvo de uma fonte ao vivo, para a tela preencher o "editar". `ConfigAoVivo` é o que
+/// vai para o disco: não tem segredo. Não toca na rede.
+#[tauri::command]
+pub fn config_fonte_ao_vivo(
+    app: tauri::State<'_, Aplicacao>,
+    id: String,
+) -> Result<ConfigAoVivo, String> {
+    app.nes()
+        .iter()
+        .filter_map(|ne| ne.config.as_ref())
+        .find(|cfg| cfg.id == id)
+        .cloned()
+        .ok_or_else(|| format!("fonte ao vivo desconhecida: {id}"))
+}
+
+/// Remove cadastro, segredo do cofre e sessão. `async`: fechar a sessão fala com o NE.
+#[tauri::command(async)]
+pub fn remover_fonte_ao_vivo(
+    app: tauri::State<'_, Aplicacao>,
+    id: String,
+) -> Result<(), String> {
+    app.remover_fonte_ao_vivo(&id)
+}
+
 // ---------- Fonte AMS (servidor Nokia 5520) ----------
 //
 // `command(async)`: estes falam com a rede e saem da thread da janela, para ela não congelar.
@@ -243,6 +268,15 @@ pub fn reconectar_fonte_ams(
     id: String,
 ) -> Result<FonteAmsDto, String> {
     app.reconectar_fonte_ams(&id)
+}
+
+/// Remove cadastro, senha do cofre e sessão de um servidor AMS.
+#[tauri::command(async)]
+pub fn remover_fonte_ams(
+    app: tauri::State<'_, Aplicacao>,
+    id: String,
+) -> Result<(), String> {
+    app.remover_fonte_ams(&id)
 }
 
 #[tauri::command(async)]

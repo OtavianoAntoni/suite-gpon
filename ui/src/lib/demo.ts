@@ -10,6 +10,8 @@ import type {
 	Busca,
 	Cluster,
 	ConectividadeDto,
+	ConfigFonteAoVivo,
+	OpticaDto,
 	Confirmacao,
 	Fonte,
 	InventarioDto,
@@ -134,6 +136,12 @@ function clusters(min: number): Cluster[] {
 	fechar();
 	return grupos;
 }
+
+const PERFIS: PerfilDto[] = [
+	{ nome: 'demo-banda-100M', tipo: 'bandwidth', detalhe: '(demonstração) 100 Mbit/s' },
+	{ nome: 'demo-banda-500M', tipo: 'bandwidth', detalhe: '(demonstração) 500 Mbit/s' },
+	{ nome: 'demo-line-residencial', tipo: 'line', detalhe: '(demonstração) line profile de exemplo' }
+];
 
 export const ponteDemo: Ponte = {
 	async fontes() {
@@ -274,12 +282,38 @@ export const ponteDemo: Ponte = {
 		};
 	},
 	async perfis(_fonte, kind = 'bandwidth'): Promise<PerfilDto[]> {
-		const todos: PerfilDto[] = [
-			{ nome: 'demo-banda-100M', tipo: 'bandwidth', detalhe: '(demonstração) 100 Mbit/s' },
-			{ nome: 'demo-banda-500M', tipo: 'bandwidth', detalhe: '(demonstração) 500 Mbit/s' },
-			{ nome: 'demo-line-residencial', tipo: 'line', detalhe: '(demonstração) line profile de exemplo' }
-		];
-		return todos.filter((p) => p.tipo === kind);
+		return PERFIS.filter((p) => p.tipo === kind);
+	},
+	async perfil(_fonte, kind, nome): Promise<PerfilDto> {
+		const achado = PERFIS.find((p) => p.tipo === kind && p.nome === nome);
+		if (!achado) throw new Error(`get_profile: perfil ${nome} não existe na demonstração`);
+		return achado;
+	},
+	// ONU fora do ar não tem leitura: os campos voltam `null` ("não informado").
+	async optica(_fonte, onu): Promise<OpticaDto> {
+		const achada = ONUS.find((o) => o.id === onu);
+		if (!achada) throw new Error(`get_onu_optical: ONU ${onu} não existe na demonstração`);
+		const no_ar = achada.estado === 'online';
+		return {
+			onu,
+			ont_idx: `(demo) ${onu}`,
+			rx_dbm: no_ar ? -21.4 : null,
+			tx_dbm: no_ar ? 2.3 : null,
+			temperatura_c: no_ar ? 48.5 : null,
+			tensao_v: no_ar ? 3.28 : null,
+			laser_bias: no_ar ? 12500 : null,
+			olt_rx_dbm: no_ar ? -23.1 : null,
+			modulo: FONTE.modulo
+		};
+	},
+	async configFonteAoVivo(): Promise<ConfigFonteAoVivo> {
+		throw new Error('modo demonstração: não há cadastro de fonte ao vivo');
+	},
+	async removerFonteAoVivo() {
+		throw new Error('modo demonstração: não há cadastro para remover');
+	},
+	async removerFonteAms() {
+		throw new Error('modo demonstração: não há cadastro para remover');
 	},
 	async modoAuth(_fonte, onu): Promise<ModoAuthDto> {
 		return { onu, modo: 'sn', modulo: FONTE.modulo };

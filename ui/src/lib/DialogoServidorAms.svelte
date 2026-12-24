@@ -12,18 +12,22 @@
 
 	let dialogo = $state<HTMLDialogElement>();
 	let form = $state(vazio());
-	/** Servidor cuja credencial está sendo regravada; `null` = cadastro novo. */
+	/** Servidor já cadastrado (credenciais ou edição); `null` = cadastro novo. */
 	let alvo = $state.raw<FonteAms | null>(null);
+	/** Edição: nome, endereço e porta também mudam; o id é o mesmo. */
+	let editando = $state(false);
 	let salvando = $state(false);
 	let erro = $state<string | null>(null);
 
-	export function abrir(servidor?: FonteAms) {
+	export function abrir(servidor?: FonteAms, edicao = false) {
 		if (!dialogo || dialogo.open) return;
 		// Tentativa ainda em curso: reabre a mesma, sem trocar de alvo.
 		if (!salvando) {
 			// O rascunho do cadastro só sobrevive de um "+ Servidor" para outro.
 			if (servidor || alvo) form = vazio();
 			alvo = servidor ?? null;
+			editando = edicao && alvo !== null;
+			erro = null;
 			if (alvo) {
 				const { id, rotulo, host, porta, usuario } = alvo;
 				form = { id, rotulo, host, porta, usuario, senha: '' };
@@ -68,7 +72,7 @@
 <dialog bind:this={dialogo} aria-labelledby="servidor-titulo" onclose={aoFechar}>
 	<header>
 		<h1 id="servidor-titulo">
-			{alvo ? 'Credenciais do servidor' : 'Servidor AMS (Nokia 5520)'}
+			{editando ? 'Editar servidor' : alvo ? 'Credenciais do servidor' : 'Servidor AMS (Nokia 5520)'}
 		</h1>
 		<button class="link" onclick={() => dialogo?.close()}>fechar (Esc)</button>
 	</header>
@@ -77,7 +81,7 @@
 		<p class="meta">no navegador não há conexão com o AMS: abra o app (scripts/suite-gpon.cmd).</p>
 	{:else}
 		<form onsubmit={(e) => (e.preventDefault(), cadastrar())}>
-			{#if alvo}
+			{#if alvo && !editando}
 				<dl>
 					<dt>nome</dt>
 					<dd>{alvo.rotulo}</dd>
@@ -93,7 +97,18 @@
 					<p class="falha">ao autenticar, o certificado novo do AMS é aceito e fixado.</p>
 				{/if}
 			{:else}
-				<input bind:value={form.id} placeholder="id (ex.: ams-1)" class="mono" />
+				{#if editando}
+					<p class="meta">
+						o cadastro é substituído. <b>Digite a senha de novo</b> para regravar: ela não é exibida.
+					</p>
+				{/if}
+				<input
+					bind:value={form.id}
+					placeholder="id (ex.: ams-1)"
+					aria-label="id"
+					class="mono"
+					readonly={editando}
+				/>
 				<input bind:value={form.rotulo} placeholder="rótulo" />
 				<input bind:value={form.host} placeholder="host / IP" class="mono" />
 				<input bind:value={form.porta} type="number" min="1" max="65535" placeholder="porta" />
