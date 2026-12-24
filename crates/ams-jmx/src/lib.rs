@@ -7,6 +7,7 @@
 pub mod alias;
 pub mod argumentos;
 pub mod busca;
+pub mod cliente;
 pub mod consulta;
 pub mod decodificar;
 pub mod grafo;
@@ -30,6 +31,8 @@ pub enum Erro {
     Protocolo(String),
     /// Credencial recusada. Quem recebe isto NÃO deve repetir: o AMS bloqueia a conta.
     Recusado(String),
+    /// O servidor respondeu com exceção a uma chamada; a sessão continua aberta.
+    Servidor(String),
 }
 
 pub type Resultado<T> = Result<T, Erro>;
@@ -41,6 +44,7 @@ impl fmt::Display for Erro {
             Erro::Tls(m) => write!(f, "TLS: {m}"),
             Erro::Protocolo(m) => write!(f, "protocolo: {m}"),
             Erro::Recusado(m) => write!(f, "recusado: {m}"),
+            Erro::Servidor(m) => write!(f, "o AMS devolveu erro: {m}"),
         }
     }
 }

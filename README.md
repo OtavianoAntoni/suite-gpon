@@ -10,6 +10,15 @@ B = ZTE NetNumen U31, C = **Huawei U2000**, D = FiberHome UNM2000) por **um** ap
 - **Spec:** documento interno do projeto, **não versionado aqui**. O teste `crates/domain/tests/spec_sync.rs`
   a lê pelo ambiente (`GPON_SPEC`) e, quando ela não existe, avisa e passa.
 
+## Abrir o app (Windows)
+
+Duplo-clique em **`scripts/suite-gpon.cmd`**: compila a interface e o app se algo mudou (a primeira vez
+demora) e abre `target\release\suite-gpon.exe`. Precisa de Node, Rust e, sem MSVC, das ferramentas
+descritas em `docs/DECISOES.md` ("a casca linka no GNU").
+
+Na tela, a área **AMS** cadastra o servidor Nokia 5520, lista as OLTs e busca ONT por serial ou
+alias dentro da OLT escolhida.
+
 ## Estrutura
 
 ```
@@ -46,6 +55,8 @@ nokia-cli/           adaptador A por CLI (telnet 23): parsers do xml/tabelas, se
 app/                 núcleo de aplicação (sem Tauri) — é o que roda em teste local
   src/ne.rs            fontes (mock e ao vivo), DTOs e as funções *_de sobre CanonicalCmd
   src/ao_vivo.rs       cadastro da fonte real: login telnet 23/1023, segredo no cofre, config sem segredo
+  src/ams.rs           fonte no servidor AMS: sessão única, lista de OLTs, busca de ONT por OLT
+ams-jmx/             cliente Rust da porta 9999 do AMS (docs/AMS-JMX-RUST.md)
   src/guarda.rs        trava das escritas: prévia → token de uso único → execução + auditoria
 cofre/               contrato do cofre de credenciais — sem dependência (Segredo não vaza em log)
 src-tauri/           casca desktop: só `#[tauri::command]` + capabilities mínimas

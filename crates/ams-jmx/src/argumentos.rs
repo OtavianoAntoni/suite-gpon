@@ -311,6 +311,148 @@ pub fn mobject_id(g: &mut Grafo, campos: &[(&str, &str)]) -> Valor {
     instancia(g, classe_id, vec![mapa])
 }
 
+const CLASSE_CONDICAO: &str = "com.alcatel.axs.management.query.QueryCondition";
+const CLASSE_OPERANDO: &str = "com.alcatel.axs.management.query.QueryOperand";
+const CLASSE_LOGICO: &str = "com.alcatel.axs.management.query.LogicOperator";
+pub const CLASSE_OPERADOR_CONSULTA: &str =
+    "com.alcatel.axs.management.query.QueryConditionOperator";
+const CLASSE_TIPO_CONSULTA: &str = "com.alcatel.axs.api.bidm.BidmQueryType";
+pub const CLASSE_ARGUMENTO_CONSULTA: &str = "com.alcatel.axs.api.bidm.BidmQueryArgument";
+
+fn enumeracao(g: &mut Grafo, nome: &str, constante: &str) -> Valor {
+    g.inserir(Objeto::Enumeracao {
+        classe: Rc::new(Classe::Enumeracao(nome.to_owned())),
+        constante: constante.to_owned(),
+    })
+}
+
+fn lista_array(g: &mut Grafo, itens: Vec<Valor>) -> Valor {
+    g.inserir(Objeto::Colecao {
+        tipo: ID_CC_ARRAY_LIST,
+        itens,
+    })
+}
+
+/// O que vai dentro de um `BidmQueryArgument` de uma condição só.
+pub struct ArgumentoConsulta<'a> {
+    pub tipo: TipoMo,
+    /// Texto do atributo da condição, já no grafo (o Java reaproveita a instância em
+    /// `m_attributeNames`, e o river manda referência).
+    pub atributo: Valor,
+    /// Constante de `QueryConditionOperator`.
+    pub operador: &'a str,
+    pub valor: &'a str,
+    /// `m_attributeNames`; `None` manda `null`.
+    pub nomes: Option<Vec<Valor>>,
+    pub ne_ids: &'a [i64],
+    pub maximo: i32,
+}
+
+/// `BidmQueryArgument` em Rust puro. SUID, campos, ordem e os valores fixos saem do molde gravado
+/// pelo `OraculoQueryData` com o river do cliente; o teste `oraculo_do_query_data` compara o
+/// `invoke` byte a byte.
+pub fn argumento_consulta(g: &mut Grafo, a: ArgumentoConsulta<'_>) -> Valor {
+    let objeto = ID_OBJECT_CLASS;
+    let classe_operando = classe(
+        CLASSE_OPERANDO,
+        172_369_940_648_410_222,
+        false,
+        &[
+            ("DOT", objeto),
+            ("m_attributeKey", objeto),
+            ("m_attributeName", objeto),
+            ("m_objName", objeto),
+            ("m_prefix", objeto),
+        ],
+        basica(objeto),
+    );
+    let classe_condicao = classe(
+        CLASSE_CONDICAO,
+        1,
+        false,
+        &[
+            ("m_condition", objeto),
+            ("m_expectedType", objeto),
+            ("m_firstOperand", objeto),
+            ("m_query", objeto),
+            ("m_secondOperand", objeto),
+            ("m_value", objeto),
+        ],
+        basica(objeto),
+    );
+    let classe_argumento = classe(
+        CLASSE_ARGUMENTO_CONSULTA,
+        -4_759_055_876_370_140_898,
+        false,
+        &[
+            ("m_attributeNames", objeto),
+            ("m_getNullValueForNotEquals", ID_PRIM_BOOLEAN),
+            ("m_getSyncStatus", ID_PRIM_BOOLEAN),
+            ("m_logicOprerator", objeto),
+            ("m_maxRetrievalResults", ID_PRIM_INT),
+            ("m_neIds", objeto),
+            ("m_objectTypes", objeto),
+            ("m_pagingInfo", objeto),
+            ("m_prevSortInput", objeto),
+            ("m_queryConditions", objeto),
+            ("m_queryType", objeto),
+            ("m_sortInput", objeto),
+            ("m_useNeNameInFriendlyName", ID_PRIM_BOOLEAN),
+            ("m_useSmaQueryPlugin", ID_PRIM_BOOLEAN),
+        ],
+        basica(objeto),
+    );
+    let logico = |v: bool| Valor::Prim(Primitivo::Bool(v));
+
+    let operador = enumeracao(g, CLASSE_OPERADOR_CONSULTA, a.operador);
+    let operando = instancia(
+        g,
+        classe_operando,
+        vec![Valor::Nulo, Valor::Nulo, a.atributo, Valor::Nulo, Valor::Nulo],
+    );
+    let valor = g.texto(a.valor);
+    let condicao = instancia(
+        g,
+        classe_condicao,
+        vec![operador, Valor::Nulo, operando, Valor::Nulo, Valor::Nulo, valor],
+    );
+    let nomes = match a.nomes {
+        Some(n) => lista_array(g, n),
+        None => Valor::Nulo,
+    };
+    let e = enumeracao(g, CLASSE_LOGICO, "AND");
+    let nes = a
+        .ne_ids
+        .iter()
+        .map(|&n| Valor::Caixa(Primitivo::Long(n)))
+        .collect();
+    let nes = lista_array(g, nes);
+    let tipo = tipo_mo(g, a.tipo);
+    let tipos = lista_array(g, vec![tipo]);
+    let condicoes = lista_array(g, vec![condicao]);
+    let tipo_consulta = enumeracao(g, CLASSE_TIPO_CONSULTA, "STANDARD");
+    instancia(
+        g,
+        classe_argumento,
+        vec![
+            nomes,
+            logico(true),
+            logico(false),
+            e,
+            Valor::Prim(Primitivo::Int(a.maximo)),
+            nes,
+            tipos,
+            Valor::Nulo,
+            Valor::Nulo,
+            condicoes,
+            tipo_consulta,
+            Valor::Nulo,
+            logico(true),
+            logico(false),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;

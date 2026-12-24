@@ -8,6 +8,21 @@ Não é decisão tomada nem escopo fechado: é fila. Quando virar entrega, sai d
 
 ## 2026-12-23 — Acesso pela AMS, não por telnet no NE
 
+**Entregue (23/12/2026, só leitura; `docs/DECISOES.md` "fonte AMS"):** cadastro do servidor AMS pela
+tela (autentica antes de gravar, senha no cofre), lista de OLTs (todos os NEs do AMS) e busca de ONT
+por **serial** ou **alias/descrição** dentro da OLT escolhida, com caminho LT/PON/ONT, `moid` e
+atributos. Testado com AMS de mentira; **falta a prova ao vivo pela tela**.
+
+**Aberto:**
+
+- consulta e **manipulação** das GPONs pelo AMS (nenhuma escrita; árvore PON > ONU e alarmes seguem
+  só no canal telnet);
+- formato da resposta do detalhe por `moid` (`queryByMObjectId`) não medido;
+- ONTs `ng2Ont` ficam de fora da busca; alias 2 e vários pedidos na mesma sessão não medidos;
+- nome do PAP (a tela mostra o número); remover/editar fonte AMS pela tela;
+- "Max number of sessions exceeded" não medido na porta 9999 (se vier como recusa de login, a fonte
+  fica marcada como senha recusada até refazer o cadastro).
+
 **Pedido (dono, 23/12/2026):** *"Atualmente pra se conectar à GPON só com hostname ou ip +
 credenciais telnet, isso não é prático. Preciso acessar OLT como no AMS — loga com meu usuário no
 servidor `<host-do-ams>` e de lá consulto e manipulo as GPONs."*
@@ -31,6 +46,9 @@ ordem (Fase 0 → Fase 2).
 ---
 
 ## 2026-12-23 — Busca por SN é essencial (precisa de workaround)
+
+**Entregue pelo canal AMS (23/12/2026):** busca por serial dentro de uma OLT escolhida (entrada acima).
+**Aberto:** busca sem escolher a OLT (R1: exige autorização e medição de custo) e a prova ao vivo pela tela.
 
 **Pedido (dono, 23/12/2026):** *"Busca por SN é essencial e deve haver um workaround. Se o próprio
 AMS faz, não consegue descobrir como o mecanismo funciona e recriá-lo? (AMS aberto caso queira
@@ -129,7 +147,7 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
   (PPPoE/Designador Atrix) é **`bponOntSubscriberId1`** e o `desc2` (nome do cliente) é
   **`bponOntSubscriberId2`**; os demais nomes supostos dão `IdmNotExistedAttribute`. Busca medida:
   `queryData` com `bponOntSubscriberId1` + `LIKE` + `neIds=[81]` → 1 ONT (`friendlyName
-  IGGR-01:R1.S1.LT4.PON1.ONT122`). `--alias`/`findObjectsByType` segue com NPE (`NeListMOUtil.getNeId`).
+  <NE>:R1.S1.LT4.PON1.ONT122`). `--alias`/`findObjectsByType` segue com NPE (`NeListMOUtil.getNeId`).
 - **VLAN:** SMA não tem VLAN de serviço da ONT (os `*Vlan*` são MAC/FDB); há objetos
   `gponL2VlanPortAssoc`/`l2VlanPortAssoc` e templates `iSAM.6.2.vlan`; hipótese a testar:
   `--alias <vlan> --ne <N> --tipo gponL2VlanPortAssoc`. Não confirmado.
@@ -144,4 +162,4 @@ desabilitada com o motivo. No NE real, `RTRV-ONT` exige AID completo e o `::ALL:
 
 Evidência local: `suite-gpon-evidence/ams-poc-jmx-20261223/INDEX.md`,
 `suite-gpon-evidence/ams-busca-sn-20261223/INDEX.md` +
-`ams-sumicity-20261223/raw/nbi_services_index.html`.
+`ams-<cliente>-20261223/raw/nbi_services_index.html`.

@@ -169,7 +169,13 @@ pub fn run() {
             comandos::cofre_gravar,
             comandos::adicionar_fonte_ao_vivo,
             comandos::reconectar_fonte_ao_vivo,
-            comandos::avisos_fontes
+            comandos::avisos_fontes,
+            comandos::fontes_ams,
+            comandos::adicionar_fonte_ams,
+            comandos::reconectar_fonte_ams,
+            comandos::listar_olts_ams,
+            comandos::buscar_ont_ams,
+            comandos::detalhar_ont_ams
         ])
         .setup(|app| {
             // Auditoria em arquivo, ao lado dos dados do app. Falha aqui não derruba a janela:
@@ -182,11 +188,19 @@ pub fn run() {
                 // Tenta abrir as sessões das fontes ao vivo salvas. Login que falha não apaga o
                 // cadastro: a fonte entra sem sessão, com o motivo, e a tela oferece reconectar.
                 estado.carregar_fontes_ao_vivo();
+                estado.carregar_fontes_ams();
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("falha ao iniciar a suíte");
+        .build(tauri::generate_context!())
+        .expect("falha ao iniciar a suíte")
+        .run(|app, evento| {
+            // Libera a sessão no AMS ao sair (o limite de sessões por conta é curto).
+            if let tauri::RunEvent::Exit = evento {
+                use tauri::Manager;
+                app.state::<Aplicacao>().ams.encerrar();
+            }
+        });
 }
 
 #[cfg(test)]

@@ -227,6 +227,8 @@ e `—` nas 3 sem evidência. Promover sem medição nova volta a falhar.
 
 ### Nota de build local (GNU, sem MSVC)
 
+> Superada em 23/12/2026: ver "a casca linka no GNU", no fim deste arquivo.
+
 No host sem MSVC (toolchain `x86_64-pc-windows-gnu` + shim de `gcc` para o `windres`), o link da
 casca Tauri morre em `ld: error: export ordinal too large` (skill `windows-rust-sem-admin`, item 8).
 Localmente valem `cargo check -p suite-gpon` e `cargo test` dos crates std-only; o `cargo test
@@ -342,3 +344,39 @@ Passa a valer: trabalho **verificado** (teste/build rodados) é comitado e empur
 `origin/main` na hora, com o CI conferido depois. Continuing: `AGENTS.md` atualizado nos dois
 lugares (repo e cópia local). O que **não** muda: nada de segredo no repo (é público), e nada de
 comitar estado que não compila.
+
+---
+
+## 2026-12-23 (5) — fonte AMS na tela (porta 9999), só leitura
+
+Canal **novo**, ao lado do telnet (que não mudou): a fonte é o servidor AMS com o usuário do analista.
+Isto contraria a SPEC §7 no corte do servidor; a demanda do dono prevalece.
+
+| Regra | Como vale no código (`crates/app/src/ams.rs`) |
+|---|---|
+| Segredo | `cofre://nokia-ams/<id>/senha`; `fontes_ams.json` sem senha |
+| Login | autentica antes de gravar; recusa não grava nada e não se repete (senha salva recusada fica marcada até refazer o cadastro com o mesmo id) |
+| Sessão | uma por AMS por execução; no start tenta uma vez; caiu, só volta por "reconectar"; fecha ao reconectar e ao sair |
+| Certificado | autoassinado: a impressão SHA-256 do 1º cadastro é fixada; se mudar, a senha não é enviada |
+| R1 | busca de ONT só com `neId`; `queryByNeId` barrado pelo gate |
+
+Detalhes e o que não foi medido: `docs/AMS-JMX-RUST.md` ("API de lib") e `docs/DEMANDAS.md`.
+
+---
+
+## 2026-12-23 (6) — nota de build: a casca linka no GNU
+
+Com `src-tauri/Cargo.toml` → `crate-type = ["rlib"]` (só desktop; `cdylib`/`staticlib` são de mobile e
+causavam `ld: error: export ordinal too large`) o app compila e abre no `x86_64-pc-windows-gnu`, sem
+MSVC. O CI segue com MSVC. **Não voltar o `crate-type`.** Receita (é a do `scripts/suite-gpon.cmd`):
+
+```powershell
+$env:PATH = "$env:USERPROFILE\tools\rc-preproc;$env:USERPROFILE\tools\mingw-binutils\mingw64\bin;" + $env:PATH
+npm --prefix ui run build
+cargo build --release -p suite-gpon --features tauri/custom-protocol -j 1
+.\target\release\suite-gpon.exe
+```
+
+- `rc-preproc`: shim de `gcc -E` para o `windres` do ícone; `mingw-binutils`: `dlltool`.
+- Sem `tauri/custom-protocol` o exe procura a `devUrl` (`127.0.0.1:1420`); build `debug` não serve.
+- `-j 1`: com `-j 4` o `rustc` morre com `STATUS_STACK_BUFFER_OVERRUN` numa máquina de 8 GB.

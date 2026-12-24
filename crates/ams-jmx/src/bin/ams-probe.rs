@@ -22,14 +22,15 @@
 //!
 //! `--idm` (em `--tipos-ont`, `--atributos-ont`, `--desc` e `--ont`) troca o plugin de SMA pelo
 //! `basicIdmQueryService`. `--candidatos` pede os nomes supostos para `desc1`/`desc2`.
+//! `--ont` só funciona com `--idm`: o plugin de SMA não tem `queryByMObjectId` (MBeanInfo).
 //!
 //! Ambiente (nunca argv): `AMS_HOST`, `AMS_USER`, `AMS_PASS`; opcionais `AMS_PORT` (9999),
 //! `AMS_CERT_SHA256` (fixa o certificado), `AMS_SEM_LOGIN=1` (para antes de enviar credencial) e
 //! `AMS_DUMP=<arquivo>`. `AMS_MOLDE=<arquivo>` (só para comparação) troca os critérios de `--find`
-//! pelos do `OraculoRiver`. `--desc` **exige** `AMS_MOLDE_CONSULTA=<queryData-molde.bin>`, do
-//! `OraculoQueryData` (`--ont` não). `--alias`, operador diferente de `equal` e `--desc` sem `--ne`
-//! exigem
-//! `AMS_AUTORIZA_AMPLO=1`, que só se põe com autorização do dono.
+//! pelos do `OraculoRiver`. `--desc` monta o argumento em Rust; `AMS_MOLDE_CONSULTA=<arquivo>` (o
+//! `queryData-molde.bin` do `OraculoQueryData`) fica só para comparação. `--alias`, operador
+//! diferente de `equal` e `--desc` sem `--ne` exigem `AMS_AUTORIZA_AMPLO=1`, que só se põe com
+//! autorização do dono.
 //! Saída: 0 ok · 1 falha · 2 uso ou ambiente incompleto · 3 credencial recusada (NÃO repetir).
 
 use std::net::{TcpStream, ToSocketAddrs};
@@ -403,21 +404,19 @@ fn pedido_desc(consulta: &Consulta<'_>, idm: bool) -> Resultado<Pedido> {
     if consulta.operador.custo_desconhecido() || consulta.ne_id.is_none() {
         exigir_autorizacao_ampla("busca por descrição por trecho ou sem --ne")?;
     }
-    let caminho = ambiente("AMS_MOLDE_CONSULTA").ok_or_else(|| {
-        Erro::Protocolo(
-            "falta AMS_MOLDE_CONSULTA (queryData-molde.bin, gerado pelo OraculoQueryData)".into(),
-        )
-    })?;
-    let molde = std::fs::read(caminho)?;
+    let (objeto, correlacao) = (objeto_de_consulta(idm), sessao::CORRELACAO_INVOKE);
+    let mensagem = match ambiente("AMS_MOLDE_CONSULTA") {
+        Some(caminho) => {
+            let molde = std::fs::read(caminho)?;
+            println!("argumento do molde (AMS_MOLDE_CONSULTA)");
+            consulta::mensagem(&molde, consulta, objeto, correlacao)?
+        }
+        None => consulta::mensagem_pura(consulta, objeto, correlacao)?,
+    };
     Ok(Pedido {
         operacao: consulta::OPERACAO,
         leitura: Leitura::Consulta,
-        mensagem: consulta::mensagem(
-            &molde,
-            consulta,
-            objeto_de_consulta(idm),
-            sessao::CORRELACAO_INVOKE,
-        )?,
+        mensagem,
     })
 }
 

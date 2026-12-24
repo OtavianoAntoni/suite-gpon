@@ -4,6 +4,32 @@ Cliente do protocolo da porta 9999 do AMS, **sem JVM**. É a opção 1 do `docs/
 Medições do servidor em `docs/AMS-REMOTING-9999.md`; evidência local em
 `suite-gpon-evidence/ams-poc-jmx-20261223`, `ams-wire-capture-20261223`, `ams-jmx-m2-golden`.
 
+## API de lib usada pelo app (`cliente`, 23/12/2026)
+
+O app (`gpon-app::ams`) fala com o AMS só por `ams_jmx::cliente::Cliente`: **uma** sessão autenticada,
+várias leituras, `CONNECTION_CLOSE` no `Drop`.
+
+| Método | O que manda | Medido ao vivo? |
+|---|---|---|
+| `Cliente::conectar(host, porta, usuario, senha, certificado)` | STARTTLS → TLS (impressão SHA-256 conferida antes da senha) → PLAIN → canal `jmx` | a sequência sim (sonda) |
+| `listar_nes()` | `getNeNamesCache` → `NeAms{ne_id, nome, pap}` | sim (sonda) |
+| `buscar_serial(ne_id, serial)` | `queryData`, `bponOntSerialNumber` EQUALS, `m_neIds=[ne_id]`, teto 20 | a operação sim; com os 4 atributos pedidos juntos, não |
+| `buscar_alias(ne_id, trecho)` | dois `queryData` LIKE (`bponOntSubscriberId1` e `…2`), sem repetir ONT | `…1` sim; `…2` não |
+| `detalhar_ont(moid)` | `queryByMObjectId` no **`basicIdmQueryService`**, forma com lista de atributos | **não** (formato da resposta desconhecido) |
+
+- **Argumento do `queryData` em Rust puro** (`argumentos::argumento_consulta`, `consulta::mensagem_pura`):
+  o app não precisa do molde. O teste `oraculo_do_query_data` compara o argumento e os dois `invoke`
+  (SMA e IDM) **byte a byte** com o river do cliente. SUID: `BidmQueryArgument`
+  `-4759055876370140898`, `QueryOperand` `172369940648410222`, `QueryCondition` 1.
+- O plugin de SMA **não tem** `queryByMObjectId` (MBeanInfo do PoC): o `--ont` da sonda precisa de `--idm`.
+- Erros: `Erro::Recusado` (não repetir), `Erro::Servidor` (exceção do AMS, a sessão continua);
+  E/S ou protocolo derrubam a sessão (`viva() == false`).
+- **R1:** a lib não tem método que liste as ONTs de um NE; o gate
+  `crates/domain/tests/regra_de_execucao.rs` barra `queryByNeId`.
+- **Não medido:** vários `invoke` no mesmo canal; quanto tempo parada a sessão dura; `LIKE` sem
+  diferenciar maiúsculas; ONTs `ng2Ont` (o `queryData` pergunta só por `ont`).
+- Smoke à mão: `NOKIA_AMS_SENHA=… cargo run -p gpon-app --bin ams_smoke -- --host <ams> --usuario <conta> --ne <neId> --sn <serial>`.
+
 ## Camadas (na ordem em que o fio as põe)
 
 | Camada | O que faz | Módulo |
@@ -139,8 +165,8 @@ A lista do Rust confere par a par (`neId`, nome) com o `toString()` lido pelo Po
 
 ### Molde do `queryData`
 
-Nem todos os SUID de `com.alcatel.axs.management.query` foram medidos, então o argumento **não** é
-montado em Rust puro. `oraculo/OraculoQueryData.java` imprime as classes e grava
+Os SUID foram lidos do molde e o argumento hoje é montado em **Rust puro** (seção "API de lib"); o
+molde ficou só como oráculo. `oraculo/OraculoQueryData.java` imprime as classes e grava
 `queryData-molde.bin` e `queryData-invoke.bin` (mais `queryData-idm-invoke.bin` e
 `queryByMObjectId-invoke.bin`, ainda não gerados) em `suite-gpon-evidence/ams-jmx-m2-golden`; a sonda
 lê o molde de `AMS_MOLDE_CONSULTA` e troca atributo, valor, operador, `m_attributeNames`,
@@ -203,10 +229,9 @@ molde provado ao vivo). O "43 testes" acima é do marco 3.
   Se `oraculo_dos_dois_tipos` falhar no segundo `m_domain`, o Java compartilha o texto do domínio:
   ajustar `argumentos::criterios`.
 - `elementNr` do `MObjectId` ≠ `neId` do inventário NBI (149 × 81): mapeamento em aberto.
-- **Integração na suíte (decisão do dono):** hoje `find_onu_by_sn` responde `NaoSuportado` (varredura
-  de PONs, R1). Com este crate, a busca pode ir **pelo AMS** — mas isso exige a suíte pedir
-  host/usuário/senha do AMS (mesmo padrão de fonte do NE) e a UI deixar claro que a resposta vem do
-  inventário do AMS, não do NE.
+- **Integração na suíte: feita** (23/12/2026) — fonte AMS na tela, busca de ONT por serial/alias
+  dentro de uma OLT, origem marcada como "AMS". A busca por `find_onu_by_sn` no NE ao vivo continua
+  `NaoSuportado` (varredura de PONs, R1). Falta a prova ao vivo pela tela.
 
 ## ALIAS / descrição da ONT (descoberto ao vivo em 23/12/2026)
 
@@ -215,7 +240,7 @@ Na OLT (`show equipment ont status pon`) o ALIAS mora em `desc1`/`desc2`. No AMS
 
 | campo na OLT | atributo SMA no AMS | exemplo medido |
 |---|---|---|
-| `desc1` (PPPoE ou Designador Atrix) | **`bponOntSubscriberId1`** | `IGGR/BLARG/214263/000086-DOT-A-DOT-TELECOMUNICACAO-LTDA` |
+| `desc1` (PPPoE ou Designador Atrix) | **`bponOntSubscriberId1`** | `<designador>-CLIENTE-EXEMPLO` |
 | `desc2` (nome do cliente) | **`bponOntSubscriberId2`** | `None` (não preenchido nesta ONT) |
 | — | `bponOntSubscriberLocId` | `WILDCARD` |
 
@@ -224,8 +249,8 @@ Todos os outros candidatos (`desc1`, `desc2`, `ontDesc1`, `bponOntDesc1`, `bponO
 
 Busca por ALIAS (medida, uma chamada, `neIds=[81]`):
 ```
---desc DOT-A-DOT --atributo bponOntSubscriberId1 --ne 81 --op like
-→ 1 resultado: IGGR-01:R1.S1.LT4.PON1.ONT122  moid=/elementNr=149/rackNr=1/subrackNr=1/slotNr=6/portNr=1/ontNr=122
+--desc CLIENTE-EXEMPLO --atributo bponOntSubscriberId1 --ne 81 --op like
+→ 1 resultado: <NE>:R1.S1.LT4.PON1.ONT122  moid=/elementNr=149/rackNr=1/subrackNr=1/slotNr=6/portNr=1/ontNr=122
 ```
 Notas: `friendlyName` é o caminho amigável (`LT4` = slot 4 real); `elementNr`/`slotNr` do `MObjectId`
 são espaços internos (`elementNr=149` ≠ `neId=81`; `slotNr=6` ≠ `LT4`). `queryData` aceita nome de

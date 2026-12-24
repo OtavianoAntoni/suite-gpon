@@ -71,6 +71,26 @@ pub fn nomes(corpo: &[u8]) -> Resultado<Lista<(i64, String)>> {
     Ok(Lista { itens, arvore })
 }
 
+/// `(neId, nome, papId)` da mesma resposta, por `neId`. A chave de fora do cache é o PAP (o
+/// agrupamento do AMS); só o número é conhecido. Um `neId` em dois PAPs fica com o primeiro.
+pub fn nomes_com_pap(corpo: &[u8]) -> Resultado<Vec<(i64, String, i64)>> {
+    let (g, raiz) = decodificar(corpo)?;
+    let mut por_ne = std::collections::BTreeMap::new();
+    if g.nome_da_classe(raiz) == Some(CLASSE_CACHE) {
+        if let Some(cache) = g.campo(raiz, CAMPO_CACHE) {
+            for pap in g.elementos(cache).chunks_exact(2) {
+                let Some(pap_id) = numero(pap[0]) else { continue };
+                for ne in g.elementos(pap[1]).chunks_exact(2) {
+                    if let (Some(id), Some(nome)) = (numero(ne[0]), g.como_texto(ne[1])) {
+                        por_ne.entry(id).or_insert_with(|| (nome.to_owned(), pap_id));
+                    }
+                }
+            }
+        }
+    }
+    Ok(por_ne.into_iter().map(|(id, (nome, pap))| (id, nome, pap)).collect())
+}
+
 /// Filtro do `--nes`: sem filtro tudo casa; número é o `neId` exato; texto é trecho do nome, sem
 /// diferenciar maiúsculas.
 pub fn casa(filtro: Option<&str>, id: i64, nome: &str) -> bool {
@@ -189,6 +209,15 @@ mod testes {
             esperado.map(|(id, n)| (id, n.to_string())).to_vec()
         );
         assert!(lista.arvore.is_none());
+    }
+
+    #[test]
+    fn leva_o_pap_junto() {
+        let corpo = cache(&[(6, &[(30, "OLT-C")]), (14, &[(10, "OLT-A")])]);
+        assert_eq!(
+            nomes_com_pap(&corpo).unwrap(),
+            [(10, "OLT-A".to_string(), 14), (30, "OLT-C".to_string(), 6)]
+        );
     }
 
     #[test]

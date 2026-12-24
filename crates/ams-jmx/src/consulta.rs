@@ -238,7 +238,46 @@ pub fn invocar(
     )
 }
 
-/// Mensagem `invoke` completa.
+/// Como [`preencher`], mas em **Rust puro**, sem molde ([`argumentos::argumento_consulta`]). É o
+/// caminho do app.
+pub fn montar(c: &Consulta<'_>) -> Resultado<(Grafo, Valor)> {
+    validar(c)?;
+    let mut g = Grafo::default();
+    let atributo = g.texto(c.atributo);
+    let nomes = match c.pedir {
+        Pedir::Nomeados => {
+            let mut nomes = vec![atributo];
+            for nome in c.ver.iter().filter(|n| **n != c.atributo) {
+                nomes.push(g.texto(nome));
+            }
+            Some(nomes)
+        }
+        Pedir::Vazio => Some(Vec::new()),
+        Pedir::Nulo => None,
+    };
+    let ne_ids: Vec<i64> = c.ne_id.into_iter().collect();
+    let argumento = argumentos::argumento_consulta(
+        &mut g,
+        argumentos::ArgumentoConsulta {
+            tipo: TipoMo::ONT,
+            atributo,
+            operador: constante_do_operador(c.operador),
+            valor: c.valor,
+            nomes,
+            ne_ids: &ne_ids,
+            maximo: c.maximo as i32,
+        },
+    );
+    Ok((g, argumento))
+}
+
+/// Mensagem `invoke` completa, sem molde.
+pub fn mensagem_pura(consulta: &Consulta<'_>, objeto: &str, correlacao: u32) -> Resultado<Vec<u8>> {
+    let (g, argumento) = montar(consulta)?;
+    invocar(g, argumento, objeto, correlacao)
+}
+
+/// Mensagem `invoke` completa, a partir do molde.
 pub fn mensagem(
     molde: &[u8],
     consulta: &Consulta<'_>,
@@ -634,6 +673,23 @@ mod testes {
     }
 
     #[test]
+    fn sem_molde_leva_ne_operador_e_valor() {
+        let c = consulta(Operador::Like, Some(9));
+        let (g, raiz) = montar(&c).unwrap();
+        assert_eq!(g.nome_da_classe(raiz), Some(CLASSE_ARGUMENTO));
+        let nes = g.itens(g.campo(raiz, "m_neIds").unwrap()).unwrap();
+        assert_eq!(nes, [Valor::Caixa(Primitivo::Long(9))]);
+        let nomes = g.itens(g.campo(raiz, "m_attributeNames").unwrap()).unwrap();
+        let condicoes = g.itens(g.campo(raiz, "m_queryConditions").unwrap()).unwrap();
+        let operando = g.campo(condicoes[0], "m_firstOperand").unwrap();
+        // A mesma instância de texto no operando e na lista de nomes.
+        assert_eq!(g.campo(operando, "m_attributeName"), Some(nomes[0]));
+        let m = mensagem_pura(&c, OBJETO_SMA, 7).unwrap();
+        assert!(contem(&m, b"LIKE") && contem(&m, &texto_curto("cliente teste")));
+        assert_eq!(&m[..5], &[0x0C, 0, 0, 0, 7]);
+    }
+
+    #[test]
     fn invoke_por_id_exige_a_ont_completa() {
         let id = "/elementNr=9/rackNr=1/subrackNr=1/slotNr=6/portNr=1/ontNr=4";
         let sem = mensagem_por_id(OBJETO_IDM, TipoMo::ONT, id, &[], 2).unwrap();
@@ -734,6 +790,13 @@ mod testes {
             eprintln!("oráculo do queryData ausente: teste não verificou nada");
             return;
         };
+        // Sem molde: o argumento montado em Rust e os dois `invoke` têm de sair byte a byte.
+        let (g, raiz) = montar(&a_do_molde()).unwrap();
+        assert_eq!(codificar(&g, raiz), molde, "argumento em Rust puro");
+        assert_eq!(&mensagem_pura(&a_do_molde(), OBJETO_SMA, 2).unwrap()[6..], &invoke[..]);
+        if let Some(idm) = evidencia("queryData-idm-invoke.bin") {
+            assert_eq!(&mensagem_pura(&a_do_molde(), OBJETO_IDM, 2).unwrap()[6..], &idm[..]);
+        }
         let (g, raiz) = decodificar(&molde).unwrap();
         assert_eq!(codificar(&g, raiz), molde, "ida e volta do molde");
         assert_eq!(&invocar(g, raiz, OBJETO_SMA, 2).unwrap()[6..], &invoke[..]);

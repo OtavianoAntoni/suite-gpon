@@ -1193,6 +1193,7 @@ dependencies = [
 name = "gpon-app"
 version = "0.1.0"
 dependencies = [
+ "ams-jmx",
  "gpon-cofre",
  "gpon-domain",
  "gpon-nokia-cli",

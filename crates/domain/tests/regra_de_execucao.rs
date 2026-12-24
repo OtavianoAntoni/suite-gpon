@@ -9,12 +9,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Comandos de varredura total já medidos como perigosos (ou da mesma família).
-const PROIBIDOS: [&str; 5] = [
+const PROIBIDOS: [&str; 6] = [
     "RTRV-ONT::ALL",
     "RTRV-COND-PON::ALL",
     "RTRV-ONT-ALL",
     "RTRV-ONTCARD::ALL",
     "RTRV-PON::ALL",
+    // AMS (porta 9999): devolve todas as ONTs de um NE, sem filtro e sem teto.
+    "queryByNeId",
 ];
 
 fn raiz() -> PathBuf {

@@ -46,6 +46,7 @@
 		FILTROS_PON,
 		type FiltroPon
 	} from '#lib/filtros';
+	import PainelAms from '#lib/PainelAms.svelte';
 
 	let ponte: Ponte | null = null;
 	let demo = $state(false);
@@ -87,7 +88,7 @@
 	let formAut = $state({ sn: '', modo: 'sn', perfil: '' });
 	let mostrandoAutorizar = $state(false);
 
-	type Area = 'inventario' | 'alarmes' | 'perfis' | 'matriz' | 'auditoria';
+	type Area = 'inventario' | 'ams' | 'alarmes' | 'perfis' | 'matriz' | 'auditoria';
 	let area = $state<Area>('inventario');
 	/** Para onde o Ctrl+Shift+C volta ao fechar a matriz. */
 	let areaAnterior: Area = 'inventario';
@@ -795,6 +796,7 @@
 		<aside class="lateral">
 			<nav class="areas" aria-label="Áreas">
 				<button class:ativo={area === 'inventario'} onclick={() => (area = 'inventario')}>Inventário</button>
+				<button class:ativo={area === 'ams'} onclick={() => (area = 'ams')} title="Servidor AMS (Nokia 5520)">AMS</button>
 				<button class:ativo={area === 'alarmes'} onclick={carregarAlarmes}>Alarmes</button>
 				<button class:ativo={area === 'perfis'} onclick={() => (area = 'perfis')}>Perfis</button>
 				<button class:ativo={area === 'matriz'} onclick={() => (area = 'matriz')} title="Ctrl+Shift+C">Matriz</button>
@@ -949,7 +951,7 @@
 						</button>
 						{#if mostrandoFonte}
 							<form class="form-fonte" onsubmit={(e) => (e.preventDefault(), conectarFonteAoVivo())}>
-								<input bind:value={formFonte.id} placeholder="id (ex.: olt-cucaragp3)" class="mono" />
+								<input bind:value={formFonte.id} placeholder="id (ex.: olt-1)" class="mono" />
 								<input bind:value={formFonte.rotulo} placeholder="rótulo" />
 								<input bind:value={formFonte.host} placeholder="host / IP" class="mono" />
 								<input bind:value={formFonte.olt_id} placeholder="id da OLT" class="mono" />
@@ -989,6 +991,9 @@
 						{/if}
 					</div>
 				{/if}
+				<div class="fonte-nova">
+					<button class="link" onclick={() => (area = 'ams')}>Servidor AMS (Nokia 5520)</button>
+				</div>
 			</div>
 		</aside>
 
@@ -1056,6 +1061,11 @@
 					{/if}
 				</section>
 			{/if}
+
+			<!-- Fica montado (só escondido) para não perder OLT escolhida e resultado ao trocar de área. -->
+			<div hidden={area !== 'ams'}>
+				<PainelAms />
+			</div>
 
 			{#if area === 'inventario'}
 				{#if oltSel && !ponSel && !onuSel}

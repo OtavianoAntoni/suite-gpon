@@ -1,6 +1,6 @@
 //! Sessão TL1 **viva** no NE Nokia 7360 (telnet 1023) — o que a medição de 22/12/2026 provou.
 //!
-//! Sequência medida (`suite-gpon-evidence/tl1-nokia-cucaragp3-20261222/`):
+//! Sequência medida (`suite-gpon-evidence/tl1-nokia-<ne>-20261222/`):
 //! 1. TCP em `host:1023`; o NE responde negociação telnet (IAC) e um splash;
 //! 2. o operador manda **usuário** e depois **senha**, uma linha cada, sem prompt fixo;
 //! 3. a cada comando o NE imprime `Would you like a TL1 login(T) or TL1 normal session(N) ? [N]:`

@@ -75,6 +75,8 @@ pub struct Aplicacao {
     pub cofre: Box<dyn Cofre>,
     pub guarda: Guarda,
     pub auditoria: Auditoria,
+    /// Fontes no servidor AMS ([`crate::ams`]) — canal separado das fontes de NE.
+    pub ams: crate::ams::FontesAms,
 }
 
 impl Aplicacao {
@@ -124,6 +126,7 @@ impl Aplicacao {
             cofre,
             guarda: Guarda::default(),
             auditoria: Auditoria::default(),
+            ams: crate::ams::FontesAms::default(),
         }
     }
 
@@ -137,18 +140,23 @@ impl Aplicacao {
         self.avisos.lock().map(|v| v.clone()).unwrap_or_default()
     }
 
-    fn avisar(&self, msg: String) {
+    pub(crate) fn avisar(&self, msg: String) {
         if let Ok(mut v) = self.avisos.lock() {
             v.push(msg);
         }
     }
 
-    fn caminho_fontes(&self) -> Option<PathBuf> {
+    /// `<dados do app>/<nome>`; `None` antes de o diretório ser definido (testes, smoke).
+    pub(crate) fn caminho_em_dados(&self, nome: &str) -> Option<PathBuf> {
         self.dir_dados
             .read()
             .ok()
             .and_then(|d| d.clone())
-            .map(|d| d.join("fontes_ao_vivo.json"))
+            .map(|d| d.join(nome))
+    }
+
+    fn caminho_fontes(&self) -> Option<PathBuf> {
+        self.caminho_em_dados("fontes_ao_vivo.json")
     }
 
     fn lista(&self) -> Result<std::sync::RwLockReadGuard<'_, Vec<Arc<Ne>>>, String> {

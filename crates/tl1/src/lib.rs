@@ -10,7 +10,7 @@
 //! - [`sessao`]: sessão TL1 **viva** (telnet 1023) — login de terminal, `ACT-USER`, prompt T/N.
 //! - [`transport`]: `Tl1Transport` — `GetOnu` e `ListAlarms` sobre a sessão viva.
 //!
-//! Especificação: `docs/CODEC-TL1.md`. Evidência: `suite-gpon-evidence/tl1-nokia-cucaragp3-20261222/`.
+//! Especificação: `docs/CODEC-TL1.md`. Evidência: `suite-gpon-evidence/tl1-nokia-<ne>-20261222/`.
 
 pub mod aid;
 pub mod codec;

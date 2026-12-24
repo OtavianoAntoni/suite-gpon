@@ -379,6 +379,74 @@ export async function ponteDaTela(): Promise<{ ponte: Ponte; demo: boolean }> {
 	return { ponte: ponteDemo, demo: true };
 }
 
+// ---------------------------------------------------------------------------------------------
+// Fonte AMS (servidor Nokia 5520): a resposta vem do inventário do AMS, não do NE. Sem modo
+// demo — no navegador a seção só avisa.
+// ---------------------------------------------------------------------------------------------
+
+export type FonteAms = {
+	id: string;
+	rotulo: string;
+	host: string;
+	porta: number;
+	usuario: string;
+	conectada: boolean;
+	motivo: string | null;
+};
+
+export type FonteAmsEntrada = {
+	id: string;
+	rotulo: string;
+	host: string;
+	porta: number;
+	usuario: string;
+	senha: string;
+};
+
+export type OltAms = {
+	origem: 'AMS';
+	ne_id: number;
+	nome: string;
+	regiao: string;
+};
+
+export type OntAms = {
+	origem: 'AMS';
+	ne_id: number | null;
+	nome_amigavel: string | null;
+	/** Caminho legível (LT/PON/ONT), tirado do `friendlyName`. */
+	caminho: string | null;
+	moid: string | null;
+	serial: string | null;
+	alias1: string | null;
+	alias2: string | null;
+	loc_id: string | null;
+	outros: [string, string][];
+};
+
+export type CriterioAms = 'serial' | 'alias';
+
+export type BuscaAms = {
+	origem: 'AMS';
+	ne_id: number;
+	olt: string;
+	criterio: CriterioAms;
+	valor: string;
+	itens: OntAms[];
+	/** Bateu no teto de resultados: pode haver mais. */
+	no_teto: boolean;
+};
+
+export const ponteAms = {
+	fontes: () => real<FonteAms[]>('fontes_ams', {}),
+	adicionar: (entrada: FonteAmsEntrada) => real<FonteAms>('adicionar_fonte_ams', { entrada }),
+	reconectar: (id: string) => real<FonteAms>('reconectar_fonte_ams', { id }),
+	olts: (fonte: string) => real<OltAms[]>('listar_olts_ams', { fonte }),
+	buscarOnt: (fonte: string, ne: number | null, criterio: CriterioAms, valor: string) =>
+		real<BuscaAms>('buscar_ont_ams', { fonte, ne, criterio, valor }),
+	detalheOnt: (fonte: string, moid: string) => real<OntAms>('detalhar_ont_ams', { fonte, moid })
+};
+
 /** `HH:MM` a partir do texto que o NE mandou — sem reinterpretar fuso. */
 export function horaCurta(texto: string | null): string {
 	if (!texto) return '—';

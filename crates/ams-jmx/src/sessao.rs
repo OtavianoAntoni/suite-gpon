@@ -82,18 +82,24 @@ pub fn autenticar<S: Read + Write>(
     }
 }
 
-/// Canal Remoting aberto. `id` tem o bit alto ligado.
-pub struct Canal<'a, S> {
-    s: &'a mut S,
+/// Canal Remoting aberto. `id` tem o bit alto ligado. `S` pode ser o próprio fluxo (sessão que
+/// fica aberta, [`crate::cliente`]) ou `&mut fluxo` (chamada única).
+pub struct Canal<S> {
+    s: S,
     id: u32,
     proxima: u16,
 }
 
-impl<'a, S: Read + Write> Canal<'a, S> {
-    pub fn abrir(s: &'a mut S, id: u32, servico: &str) -> Resultado<Self> {
+impl<S: Read + Write> Canal<S> {
+    /// O fluxo por baixo do canal (para avisar o fechamento).
+    pub fn fluxo(&mut self) -> &mut S {
+        &mut self.s
+    }
+
+    pub fn abrir(mut s: S, id: u32, servico: &str) -> Resultado<Self> {
         let id = id | 0x8000_0000;
-        escrever_quadro(s, &r::abrir_canal(id, servico))?;
-        let q = receber(s)?;
+        escrever_quadro(&mut s, &r::abrir_canal(id, servico))?;
+        let q = receber(&mut s)?;
         let mut l = Leitor::novo(&q);
         let opcode = l.u8()?;
         let recebido = r::canal_recebido(&mut l)?;
@@ -114,7 +120,7 @@ impl<'a, S: Read + Write> Canal<'a, S> {
         let mensagem = self.proxima;
         self.proxima = self.proxima.wrapping_add(2);
         let q = r::dados(self.id, mensagem, r::FLAG_NOVA | r::FLAG_EOF, conteudo);
-        escrever_quadro(self.s, &q)
+        escrever_quadro(&mut self.s, &q)
     }
 
     /// Junta os quadros de uma mensagem do servidor, devolvendo janela e confirmando o fim.
@@ -122,7 +128,7 @@ impl<'a, S: Read + Write> Canal<'a, S> {
         let mut atual: Option<u16> = None;
         let mut total = Vec::new();
         loop {
-            let q = receber(self.s)?;
+            let q = receber(&mut self.s)?;
             let mut l = Leitor::novo(&q);
             let opcode = l.u8()?;
             match opcode {
@@ -154,12 +160,12 @@ impl<'a, S: Read + Write> Canal<'a, S> {
                 return Err(protocolo("mensagem grande demais"));
             }
             if flags & r::FLAG_EOF != 0 {
-                escrever_quadro(self.s, &r::fechar_mensagem(self.id, mensagem))?;
+                escrever_quadro(&mut self.s, &r::fechar_mensagem(self.id, mensagem))?;
                 return Ok(total);
             }
             if !parte.is_empty() {
                 let janela = r::abrir_janela(self.id, mensagem, parte.len() as u32);
-                escrever_quadro(self.s, &janela)?;
+                escrever_quadro(&mut self.s, &janela)?;
             }
         }
     }
@@ -169,7 +175,7 @@ impl<'a, S: Read + Write> Canal<'a, S> {
 pub const CORRELACAO_INVOKE: u32 = 2;
 
 /// Acima disto a mensagem precisaria ser partida em quadros, o que ainda não fazemos.
-const MAX_ENVIO: usize = 4096;
+pub const MAX_ENVIO: usize = 4096;
 
 /// Abre o canal `jmx`, negocia a v2 e executa uma operação sem argumentos.
 /// `conectou` é chamado quando a conexão JMX está pronta, antes do `invoke`.
@@ -194,6 +200,16 @@ pub fn invocar_mensagem<S: Read + Write>(
     if pedido.len() > MAX_ENVIO {
         return Err(protocolo(format!("pedido de {} bytes", pedido.len())));
     }
+    let mut canal = abrir_jmx(&mut *s, id_canal)?;
+    conectou();
+
+    canal.enviar(pedido)?;
+    jmx::ler_invocacao(&canal.receber()?, CORRELACAO_INVOKE)
+}
+
+/// Abre o canal `jmx`, negocia a v2 e faz o `BEGIN`. O canal devolvido aceita vários `invoke`
+/// (um por vez).
+pub fn abrir_jmx<S: Read + Write>(s: S, id_canal: u32) -> Resultado<Canal<S>> {
     let mut canal = Canal::abrir(s, id_canal, jmx::CANAL)?;
 
     let mut versoes = jmx::ler_saudacao(&canal.receber()?)?;
@@ -213,10 +229,7 @@ pub fn invocar_mensagem<S: Read + Write>(
     if !jmx::ler_inicio(&canal.receber()?, 1)?.sucesso {
         return Err(protocolo("BEGIN recusado"));
     }
-    conectou();
-
-    canal.enviar(pedido)?;
-    jmx::ler_invocacao(&canal.receber()?, CORRELACAO_INVOKE)
+    Ok(canal)
 }
 
 /// Avisa o fechamento, para o AMS liberar a sessão.

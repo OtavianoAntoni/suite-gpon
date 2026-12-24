@@ -6,9 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# Std-only (mais serde): é aqui que mora a lógica que a casca Tauri comanda. Sem `tauri` e sem
-# `keyring` — por isso `cargo test -p gpon-app` roda nesta máquina, sem MSVC e sem janela.
+# Std-only, mais serde e o TLS do SO (via `ams-jmx`): é aqui que mora a lógica que a casca Tauri
+# comanda. Sem `tauri` e sem `keyring` — por isso `cargo test -p gpon-app` roda nesta máquina, sem
+# MSVC e sem janela.
 [dependencies]
+ams-jmx = { path = "../ams-jmx" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 gpon-domain = { path = "../domain" }

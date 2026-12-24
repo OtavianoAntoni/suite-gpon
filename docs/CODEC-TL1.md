@@ -1,7 +1,7 @@
 # Codec TL1 (GR-833) + `ReplayTransport` — especificação
 
 Leitura de respostas TL1 de OLT Nokia (módulo **A**, Fase 2a) **sem rede**. Base: transcrições
-reais de 22/12/2026 (`suite-gpon-evidence/tl1-nokia-cucaragp3-20261222/`), rede sintetizada em
+reais de 22/12/2026 (`suite-gpon-evidence/tl1-nokia-<ne>-20261222/`), rede sintetizada em
 fase de sessão. Nada aqui inventa comando: cada verbo/sintaxe tem medição (ou é declarado ausente).
 
 ## Entradas

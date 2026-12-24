@@ -3,6 +3,9 @@
 //! Nenhuma regra mora aqui: se um número ou uma validação aparecer neste arquivo, ela está no
 //! lugar errado (o núcleo é `crates/app`, que roda em teste sem Tauri).
 
+use gpon_app::ams::{
+    BuscaAmsDto, FonteAmsDto, FonteAmsEntrada, OltAmsDto, OntAmsDto,
+};
 use gpon_app::ao_vivo::FonteAoVivoEntrada;
 use gpon_app::ne::{
     self, Aplicacao, AlarmeDto, AuditoriaDto, BuscaDto, CofreDto, ConectividadeDto, ConfirmacaoDto,
@@ -194,6 +197,60 @@ pub fn reconectar_fonte_ao_vivo(
     id: String,
 ) -> Result<FonteDto, String> {
     app.reconectar_fonte_ao_vivo(&id)
+}
+
+// ---------- Fonte AMS (servidor Nokia 5520) ----------
+//
+// `command(async)`: estes falam com a rede e saem da thread da janela, para ela não congelar.
+
+#[tauri::command]
+pub fn fontes_ams(app: tauri::State<'_, Aplicacao>) -> Vec<FonteAmsDto> {
+    app.fontes_ams_de()
+}
+
+#[tauri::command(async)]
+pub fn adicionar_fonte_ams(
+    app: tauri::State<'_, Aplicacao>,
+    entrada: FonteAmsEntrada,
+) -> Result<FonteAmsDto, String> {
+    app.adicionar_fonte_ams(entrada)
+}
+
+#[tauri::command(async)]
+pub fn reconectar_fonte_ams(
+    app: tauri::State<'_, Aplicacao>,
+    id: String,
+) -> Result<FonteAmsDto, String> {
+    app.reconectar_fonte_ams(&id)
+}
+
+#[tauri::command(async)]
+pub fn listar_olts_ams(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+) -> Result<Vec<OltAmsDto>, String> {
+    app.olts_ams_de(&fonte)
+}
+
+/// O argumento da tela é `ne` (neId da OLT escolhida).
+#[tauri::command(async)]
+pub fn buscar_ont_ams(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    ne: Option<i64>,
+    criterio: String,
+    valor: String,
+) -> Result<BuscaAmsDto, String> {
+    app.buscar_ont_ams(&fonte, ne, &criterio, &valor)
+}
+
+#[tauri::command(async)]
+pub fn detalhar_ont_ams(
+    app: tauri::State<'_, Aplicacao>,
+    fonte: String,
+    moid: String,
+) -> Result<OntAmsDto, String> {
+    app.detalhe_ont_ams(&fonte, &moid)
 }
 
 /// Avisos do start (ex.: fonte salva que não autenticou). A tela mostra; não é erro fatal.
