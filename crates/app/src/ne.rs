@@ -40,6 +40,8 @@ pub struct Ne {
     pub config: Option<ConfigAoVivo>,
     pub(crate) transporte: Option<Box<dyn Transport>>,
     pub(crate) motivo_sem_sessao: Option<String>,
+    /// Sinal de queda da sessão ao vivo ([`crate::ao_vivo`]).
+    pub(crate) queda: Arc<ao_vivo::Queda>,
 }
 
 impl Ne {
@@ -68,7 +70,9 @@ impl Ne {
 }
 
 pub struct Aplicacao {
-    nes: RwLock<Vec<Arc<Ne>>>,
+    pub(crate) nes: RwLock<Vec<Arc<Ne>>>,
+    /// Quem abre as sessões ao vivo (telnet; os testes trocam por um de mentira).
+    pub(crate) abridor: ao_vivo::Abridor,
     dir_dados: RwLock<Option<PathBuf>>,
     avisos: Mutex<Vec<String>>,
     /// Cofre do sistema (keyring na casca; em memória nos testes). Sem auto-seed.
@@ -106,6 +110,7 @@ impl Aplicacao {
                 config: None,
                 transporte: Some(Box::new(f.transporte)),
                 motivo_sem_sessao: None,
+                queda: Arc::default(),
             }));
         }
         // Duas fixtures com a MESMA fonte fariam `ne(fonte)` devolver o NE errado, e a tela diria
@@ -121,6 +126,7 @@ impl Aplicacao {
         }
         Self {
             nes: RwLock::new(nes),
+            abridor: ao_vivo::abridor_real(),
             dir_dados: RwLock::new(None),
             avisos: Mutex::new(Vec::new()),
             cofre,
@@ -155,7 +161,7 @@ impl Aplicacao {
             .map(|d| d.join(nome))
     }
 
-    fn caminho_fontes(&self) -> Option<PathBuf> {
+    pub(crate) fn caminho_fontes(&self) -> Option<PathBuf> {
         self.caminho_em_dados("fontes_ao_vivo.json")
     }
 
@@ -165,10 +171,20 @@ impl Aplicacao {
 
     /// Fontes cadastradas (cópia dos `Arc` — barato e sem segurar o lock).
     pub fn nes(&self) -> Vec<Arc<Ne>> {
+        self.rebaixar_caidas();
         self.lista().map(|l| l.clone()).unwrap_or_default()
     }
 
+    /// A fonte que vai atender uma operação: se a sessão dela caiu, gasta aqui a **única**
+    /// tentativa automática de reconexão.
     pub fn ne(&self, fonte: &str) -> Result<Arc<Ne>, String> {
+        self.rebaixar_caidas();
+        let ne = self.ne_atual(fonte)?;
+        self.religar_se_caiu(ne)
+    }
+
+    /// Consulta pura: não toca na rede.
+    pub(crate) fn ne_atual(&self, fonte: &str) -> Result<Arc<Ne>, String> {
         self.lista()?
             .iter()
             .find(|ne| ne.fonte.as_str() == fonte)
@@ -209,7 +225,7 @@ impl Aplicacao {
         };
         let mut novos: Vec<Arc<Ne>> = Vec::new();
         for cfg in cfgs {
-            let ne = match ao_vivo::conectar(&cfg, self.cofre.as_ref()) {
+            let ne = match ao_vivo::conectar(&self.abridor, &cfg, self.cofre.as_ref()) {
                 Ok(ne) => ne,
                 Err(motivo) => {
                     self.avisar(format!("fonte '{}' sem sessão: {motivo}", cfg.id));
@@ -227,35 +243,36 @@ impl Aplicacao {
 
     /// Cadastra uma fonte ao vivo: autentica primeiro, grava o segredo no cofre depois.
     /// Nada é gravado se o login falhar (credencial que não autentica não entra no cofre).
+    /// Id de fonte ao vivo já cadastrada = edição: substitui a config, os segredos e a sessão.
     pub fn adicionar_fonte_ao_vivo(&self, entrada: FonteAoVivoEntrada) -> Result<FonteDto, String> {
         let cfg = entrada.config()?;
-        if self.lista()?.iter().any(|ne| ne.fonte.as_str() == cfg.id) {
-            return Err(format!("já existe fonte com id '{}'", cfg.id));
+        if self.lista()?.iter().any(|ne| ne.fonte.as_str() == cfg.id && ne.config.is_none()) {
+            return Err(format!("já existe fonte com id '{}' (fixture embutida)", cfg.id));
         }
 
-        let ne = ao_vivo::conectar_com(
-            &cfg,
-            &entrada.cli_senha,
-            entrada.tl1_senha.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        let tl1_senha = entrada.tl1_senha.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let ne = ao_vivo::conectar_com(&self.abridor, &cfg, &entrada.cli_senha, tl1_senha)?;
+
+        // Sem TL1 no cadastro novo, o segredo TL1 antigo sai do cofre.
+        ao_vivo::trocar_segredos(
+            self.cofre.as_ref(),
+            &[(cfg.ref_cli(), Some(entrada.cli_senha.as_str())), (cfg.ref_tl1(), tl1_senha)],
         )?;
-
-        self.cofre
-            .guardar(&cfg.ref_cli(), &gpon_cofre::Segredo::novo(entrada.cli_senha.clone()))
-            .map_err(|e| format!("cofre recusou a credencial do CLI: {e}"))?;
-        if let Some(senha) = &entrada.tl1_senha {
-            if !senha.trim().is_empty() {
-                self.cofre
-                    .guardar(&cfg.ref_tl1(), &gpon_cofre::Segredo::novo(senha.clone()))
-                    .map_err(|e| format!("cofre recusou a credencial do TL1: {e}"))?;
-            }
-        }
 
         let ne = Arc::new(ne);
         let dto = fonte_dto(&ne);
-        self.nes
-            .write()
-            .map_err(|_| "lista de fontes envenenada".to_string())?
-            .push(ne);
+        // A sessão substituída só é solta no fim, fora da trava da lista.
+        let _substituida = {
+            let mut lista =
+                self.nes.write().map_err(|_| "lista de fontes envenenada".to_string())?;
+            match lista.iter().position(|n| n.fonte.as_str() == cfg.id) {
+                Some(i) => Some(std::mem::replace(&mut lista[i], ne)),
+                None => {
+                    lista.push(ne);
+                    None
+                }
+            }
+        };
         if let Err(e) = self.guardar_configs() {
             self.avisar(format!("fonte '{}' cadastrada, mas não gravada em disco: {e}", cfg.id));
         }
@@ -264,12 +281,14 @@ impl Aplicacao {
 
     /// Abre sessão nova para uma fonte ao vivo já cadastrada (o operador manda, não é loop).
     pub fn reconectar_fonte_ao_vivo(&self, id: &str) -> Result<FonteDto, String> {
-        let atual = self.ne(id)?;
+        // `ne_atual`: o "reconectar" é um login só, sem a tentativa automática antes.
+        let atual = self.ne_atual(id)?;
         let cfg = atual
             .config
             .clone()
             .ok_or_else(|| format!("fonte '{id}' não é ao vivo (fixture embutida)"))?;
-        let novo = match ao_vivo::conectar(&cfg, self.cofre.as_ref()) {
+        let _vez = atual.queda.vez();
+        let novo = match ao_vivo::conectar(&self.abridor, &cfg, self.cofre.as_ref()) {
             Ok(ne) => Arc::new(ne),
             Err(motivo) => {
                 self.substituir(id, Arc::new(ao_vivo::ne_sem_sessao(&cfg, motivo.clone())));
@@ -1192,6 +1211,7 @@ mod testes {
             config: None,
             transporte: Some(Box::new(transporte)),
             motivo_sem_sessao: None,
+            queda: Arc::default(),
         })
     }
 

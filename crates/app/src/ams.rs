@@ -9,8 +9,8 @@
 //! - **autentica antes de gravar**; credencial recusada não grava nada e **não se repete** (o AMS
 //!   bloqueia a conta). Senha salva que passe a ser recusada fica marcada e só um novo cadastro
 //!   (mesmo id) a destrava;
-//! - **uma sessão por AMS** por execução: abre no cadastro ou no start, é reusada, e depois de cair
-//!   só volta por "reconectar";
+//! - **uma sessão por AMS** por execução: abre no cadastro ou no start e é reusada. Se cair, a
+//!   próxima operação tenta reabrir **uma** vez; falhou, só volta por "reconectar";
 //! - **R1:** busca de ONT só dentro de uma OLT escolhida (`neId`); não existe aqui leitura que
 //!   liste as ONTs de um NE.
 
@@ -23,7 +23,7 @@ use ams_jmx::Erro;
 use gpon_cofre::{Cofre, Segredo};
 use serde::{Deserialize, Serialize};
 
-use crate::ao_vivo::normalizar_id;
+use crate::ao_vivo::{normalizar_id, repor_segredos, trocar_segredos};
 use crate::ne::Aplicacao;
 
 pub const PORTA_AMS: u16 = cliente::PORTA;
@@ -62,7 +62,7 @@ pub struct FonteAmsEntrada {
     pub porta: Option<u16>,
     pub usuario: String,
     pub senha: String,
-    /// "Credenciais": regrava o acesso de uma fonte já cadastrada, mesmo conectada.
+    /// Marcado pelo popup "Credenciais". Id repetido substitui o cadastro com ou sem ele.
     #[serde(default)]
     pub regravar: bool,
 }
@@ -156,6 +156,8 @@ struct Conexao {
     sessao: Option<Box<dyn SessaoAms>>,
     /// Lista de OLTs da sessão atual (uma leitura por sessão).
     nes: Option<Vec<NeAms>>,
+    /// A sessão caiu e a tentativa automática de reabrir ainda não foi gasta.
+    caiu: bool,
 }
 
 struct FonteAms {
@@ -287,7 +289,9 @@ impl FontesAms {
         }
     }
 
-    /// Roda uma leitura na sessão aberta. Sessão que caiu é descartada e **não** reabre sozinha.
+    /// Roda uma leitura na sessão aberta. Sessão que caiu é descartada; a próxima leitura tenta
+    /// reabrir **uma** vez. Login que falha (no start, no "reconectar" ou nessa tentativa) não
+    /// arma outra.
     fn na_sessao<T>(
         &self,
         f: &FonteAms,
@@ -296,10 +300,19 @@ impl FontesAms {
         leitura: impl FnOnce(&mut dyn SessaoAms) -> Result<T, Erro>,
     ) -> Result<T, String> {
         if conexao.sessao.is_none() {
-            if let Some(motivo) = ler(&f.situacao).motivo.clone() {
+            let motivo = ler(&f.situacao).motivo.clone();
+            if std::mem::take(&mut conexao.caiu) {
+                self.abrir(f, conexao, cofre).map_err(|e| {
+                    let queda = motivo.unwrap_or_default();
+                    let motivo = format!("{queda}; a reconexão automática falhou: {e}");
+                    f.marcar(false, Some(motivo.clone()));
+                    format!("AMS sem sessão — {motivo}")
+                })?;
+            } else if let Some(motivo) = motivo {
                 return Err(format!("AMS sem sessão — use \"reconectar\". Motivo: {motivo}"));
+            } else {
+                self.abrir(f, conexao, cofre)?;
             }
-            self.abrir(f, conexao, cofre)?;
         }
         let Some(sessao) = conexao.sessao.as_mut() else {
             return Err("AMS sem sessão — use \"reconectar\"".into());
@@ -311,8 +324,9 @@ impl FontesAms {
                 let motivo = format!("a sessão com o AMS caiu ou expirou ({e})");
                 conexao.sessao = None;
                 conexao.nes = None;
+                conexao.caiu = !matches!(e, Erro::Recusado(_));
                 f.marcar(false, Some(motivo.clone()));
-                Err(format!("{motivo} — use \"reconectar\""))
+                Err(format!("{motivo} — repita a operação ou use \"reconectar\""))
             }
         }
     }
@@ -338,6 +352,7 @@ impl FontesAms {
             if let Ok(mut c) = f.conexao.try_lock() {
                 c.sessao = None;
                 c.nes = None;
+                c.caiu = false;
                 f.marcar(false, None);
             }
         }
@@ -486,6 +501,44 @@ impl Aplicacao {
         }
     }
 
+    /// Roda uma operação na fonte e regrava o cadastro se ela o mudou (uma reconexão automática
+    /// pode marcar a senha como recusada, e isso tem de sobreviver ao fechamento do app).
+    fn na_fonte<T>(
+        &self,
+        f: &FonteAms,
+        operacao: impl FnOnce(&mut Conexao) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let antes = f.cfg();
+        let resultado = operacao(&mut f.conexao());
+        if f.cfg() != antes {
+            self.guardar_ams();
+        }
+        resultado
+    }
+
+    /// Remove uma fonte AMS: senha do cofre, cadastro em disco (com o certificado fixado) e a
+    /// sessão. Falha no cofre ou no disco não altera nada, então dá para repetir.
+    pub fn remover_fonte_ams(&self, id: &str) -> Result<(), String> {
+        let _um_por_vez = self.ams.cadastro.lock().unwrap_or_else(|e| e.into_inner());
+        let fonte = self.ams.achar(id)?;
+        let cofre = self.cofre.as_ref();
+        let antes = trocar_segredos(cofre, &[(fonte.cfg().ref_senha(), None)])?;
+        if let Some(caminho) = self.caminho_ams() {
+            let mut restantes = self.ams.configs();
+            restantes.retain(|c| c.id != id);
+            if let Err(e) = gravar_arquivo(&caminho, &restantes) {
+                repor_segredos(cofre, &antes);
+                return Err(e);
+            }
+        }
+        escrever(&self.ams.fontes).retain(|f| !Arc::ptr_eq(f, &fonte));
+        // Espera a chamada em curso. Quem ainda segurar a fonte não consegue reabrir.
+        let mut conexao = fonte.conexao();
+        *conexao = Conexao::default();
+        fonte.marcar(false, Some("fonte removida".into()));
+        Ok(())
+    }
+
     /// Start: relê `fontes_ams.json` e tenta abrir cada sessão uma vez.
     pub fn carregar_fontes_ams(&self) {
         let Some(caminho) = self.caminho_ams() else {
@@ -520,23 +573,20 @@ impl Aplicacao {
         self.ams.todas().iter().map(|f| f.dto()).collect()
     }
 
-    /// Cadastra, refaz o cadastro de uma fonte sem sessão ou, com `regravar`, troca a credencial
-    /// de uma conectada no mesmo endereço: autentica **antes** de gravar e de soltar a sessão atual.
+    /// Cadastra ou, com um id que já existe, substitui o cadastro (conectado ou não): autentica
+    /// **antes** de gravar e de soltar a sessão atual.
     pub fn adicionar_fonte_ams(&self, entrada: FonteAmsEntrada) -> Result<FonteAmsDto, String> {
         let cfg = entrada.config()?;
         let _um_por_vez = self.ams.cadastro.lock().unwrap_or_else(|e| e.into_inner());
         let mut anterior = None;
-        // Regravar com a sessão aberta mantém o certificado fixado.
+        // Editar com a sessão aberta, no mesmo endereço, mantém o certificado fixado.
         let mut fixado = None;
         for (i, f) in self.ams.todas().iter().enumerate() {
             let s = ler(&f.situacao);
             let mesmo_endereco =
                 s.cfg.porta == cfg.porta && s.cfg.host.eq_ignore_ascii_case(&cfg.host);
             if s.cfg.id == cfg.id {
-                if s.conectada {
-                    if !(entrada.regravar && mesmo_endereco) {
-                        return Err(format!("já existe fonte AMS '{}' conectada", cfg.id));
-                    }
+                if s.conectada && mesmo_endereco {
                     fixado = s.cfg.certificado.clone();
                 }
                 anterior = Some(i);
@@ -567,7 +617,7 @@ impl Aplicacao {
             cfg,
             Conexao {
                 sessao: Some(sessao),
-                nes: None,
+                ..Conexao::default()
             },
         ));
         let dto = fonte.dto();
@@ -602,7 +652,7 @@ impl Aplicacao {
     /// Todos os NEs que o AMS conhece.
     pub fn olts_ams_de(&self, fonte: &str) -> Result<Vec<OltAmsDto>, String> {
         let f = self.ams.achar(fonte)?;
-        let nes = self.ams.nes(&f, &mut f.conexao(), self.cofre.as_ref())?;
+        let nes = self.na_fonte(&f, |c| self.ams.nes(&f, c, self.cofre.as_ref()))?;
         Ok(nes
             .into_iter()
             .map(|n| OltAmsDto {
@@ -637,19 +687,21 @@ impl Aplicacao {
 
         let f = self.ams.achar(fonte)?;
         let cofre = self.cofre.as_ref();
-        let mut conexao = f.conexao();
-        let olt = self
-            .ams
-            .nes(&f, &mut conexao, cofre)?
-            .into_iter()
-            .find(|n| n.ne_id == ne_id)
-            .ok_or_else(|| format!("a OLT neId {ne_id} não está na lista deste AMS"))?;
-        let achados = self.ams.na_sessao(&f, &mut conexao, cofre, |s| {
-            if por_serial {
-                s.buscar_serial(ne_id, &valor)
-            } else {
-                s.buscar_alias(ne_id, &valor)
-            }
+        let (olt, achados) = self.na_fonte(&f, |conexao| {
+            let olt = self
+                .ams
+                .nes(&f, conexao, cofre)?
+                .into_iter()
+                .find(|n| n.ne_id == ne_id)
+                .ok_or_else(|| format!("a OLT neId {ne_id} não está na lista deste AMS"))?;
+            let achados = self.ams.na_sessao(&f, conexao, cofre, |s| {
+                if por_serial {
+                    s.buscar_serial(ne_id, &valor)
+                } else {
+                    s.buscar_alias(ne_id, &valor)
+                }
+            })?;
+            Ok((olt, achados))
         })?;
         Ok(BuscaAmsDto {
             origem: ORIGEM,
@@ -665,11 +717,10 @@ impl Aplicacao {
     /// Uma ONT pelo `moid` que a busca devolveu.
     pub fn detalhe_ont_ams(&self, fonte: &str, moid: &str) -> Result<OntAmsDto, String> {
         let f = self.ams.achar(fonte)?;
-        let achados =
+        let achados = self.na_fonte(&f, |c| {
             self.ams
-                .na_sessao(&f, &mut f.conexao(), self.cofre.as_ref(), |s| {
-                    s.detalhar_ont(moid)
-                })?;
+                .na_sessao(&f, c, self.cofre.as_ref(), |s| s.detalhar_ont(moid))
+        })?;
         achados.first().map(ont_dto).ok_or_else(|| {
             "o AMS não devolveu a ONT (ou a resposta veio num formato ainda não mapeado)".into()
         })
@@ -688,6 +739,8 @@ mod testes {
         /// Certificado fixado que cada login recebeu.
         certificados: Vec<Option<String>>,
         recusar: bool,
+        /// Login falha por transporte.
+        sem_rede: bool,
         /// A próxima leitura falha derrubando a conexão.
         derrubar: bool,
     }
@@ -794,6 +847,9 @@ mod testes {
             if r.recusar {
                 return Err(Erro::Recusado("não".into()));
             }
+            if r.sem_rede {
+                return Err(Erro::Io(std::io::ErrorKind::TimedOut.into()));
+            }
             Ok(Box::new(Falsa {
                 roteiro: Arc::clone(&do_conector),
                 viva: true,
@@ -873,7 +929,6 @@ mod testes {
         app.adicionar_fonte_ams(entrada("a", "ams.lab")).unwrap();
         let e = app.adicionar_fonte_ams(entrada("b", "AMS.LAB")).unwrap_err();
         assert!(e.contains("uma sessão por AMS"), "{e}");
-        assert!(app.adicionar_fonte_ams(entrada("a", "ams.lab")).is_err());
 
         let olts = app.olts_ams_de("a").unwrap();
         assert_eq!((olts[0].ne_id, olts[0].regiao.as_str(), olts[0].origem), (9, "PAP 3", "AMS"));
@@ -913,20 +968,19 @@ mod testes {
     }
 
     #[test]
-    fn sessao_que_cai_so_volta_por_reconectar() {
+    fn sessao_que_cai_reconecta_uma_vez_na_proxima_operacao() {
         let pasta = Pasta::nova("queda");
         let (app, r) = app(&pasta, &[]);
         app.adicionar_fonte_ams(entrada("a", "ams.lab")).unwrap();
         r.lock().unwrap().derrubar = true;
         let e = app.olts_ams_de("a").unwrap_err();
         assert!(e.contains("caiu ou expirou") && e.contains("reconectar"), "{e}");
-        let e = app.olts_ams_de("a").unwrap_err();
-        assert!(e.contains("sem sessão"), "{e}");
         assert!(!app.fontes_ams_de()[0].conectada);
         assert_eq!(chamadas(&r), ["login a", "nes", "fechou"]);
 
-        assert!(app.reconectar_fonte_ams("a").unwrap().conectada);
         app.olts_ams_de("a").unwrap();
+        let dto = &app.fontes_ams_de()[0];
+        assert!(dto.conectada && dto.motivo.is_none());
         // Reconectar fecha a anterior antes de abrir a nova; sair do app fecha a atual.
         app.reconectar_fonte_ams("a").unwrap();
         app.ams.encerrar();
@@ -934,6 +988,65 @@ mod testes {
             chamadas(&r)[3..],
             ["login a", "nes", "fechou", "login a", "fechou"]
         );
+    }
+
+    #[test]
+    fn reconexao_que_falha_nao_se_repete() {
+        for (nome, recusa) in [("volta-rede", false), ("volta-senha", true)] {
+            let pasta = Pasta::nova(nome);
+            let (app, r) = app(&pasta, &[]);
+            app.adicionar_fonte_ams(entrada("a", "ams.lab")).unwrap();
+            r.lock().unwrap().derrubar = true;
+            assert!(app.olts_ams_de("a").is_err());
+            {
+                let mut r = r.lock().unwrap();
+                r.recusar = recusa;
+                r.sem_rede = !recusa;
+                r.chamadas.clear();
+            }
+            let e = app.olts_ams_de("a").unwrap_err();
+            assert!(e.contains("reconexão automática falhou"), "{e}");
+            assert!(app.olts_ams_de("a").is_err());
+            assert!(app.olts_ams_de("a").is_err());
+            let dto = &app.fontes_ams_de()[0];
+            assert!(!dto.conectada);
+            let motivo = dto.motivo.clone().unwrap();
+            assert!(motivo.contains("caiu") && motivo.contains("falhou"), "{motivo}");
+            assert_eq!(chamadas(&r), ["login a"]);
+            // Senha recusada na tentativa automática fica marcada no disco.
+            let disco = arquivo(&pasta).unwrap();
+            assert!(disco.contains(&format!("\"recusada\": {recusa}")), "{disco}");
+        }
+    }
+
+    #[test]
+    fn login_recusado_no_start_nao_tenta_sozinho() {
+        let pasta = Pasta::nova("start-recusa");
+        {
+            let (app, _) = app(&pasta, &[]);
+            app.adicionar_fonte_ams(entrada("a", "ams.lab")).unwrap();
+        }
+        let (app, r) = app(&pasta, &[("cofre://nokia-ams/a/senha", "velha")]);
+        r.lock().unwrap().recusar = true;
+        app.carregar_fontes_ams();
+        assert!(app.olts_ams_de("a").is_err());
+        assert!(app.olts_ams_de("a").is_err());
+        assert_eq!(chamadas(&r), ["login a"]);
+    }
+
+    #[test]
+    fn remover_fonte_tira_config_senha_e_sessao() {
+        let pasta = Pasta::nova("remover");
+        let (app, r) = app(&pasta, &[]);
+        app.adicionar_fonte_ams(entrada("a", "ams.lab")).unwrap();
+        assert!(arquivo(&pasta).unwrap().contains("ab12"));
+
+        app.remover_fonte_ams("a").unwrap();
+        assert!(app.fontes_ams_de().is_empty());
+        assert_eq!(arquivo(&pasta).unwrap().trim(), "[]");
+        assert!(app.cofre.ler("cofre://nokia-ams/a/senha").is_err());
+        assert_eq!(chamadas(&r), ["login a", "fechou"]);
+        assert!(app.remover_fonte_ams("a").unwrap_err().contains("desconhecida"));
     }
 
     #[test]
@@ -998,7 +1111,7 @@ mod testes {
     }
 
     #[test]
-    fn regravar_conectada_so_troca_a_sessao_se_o_ams_aceitar() {
+    fn recadastrar_o_mesmo_id_so_substitui_se_o_ams_aceitar() {
         let pasta = Pasta::nova("regravar");
         let (app, r) = app(&pasta, &[]);
         app.adicionar_fonte_ams(entrada("ams-1", "ams.lab")).unwrap();
@@ -1009,20 +1122,26 @@ mod testes {
         assert!(e.contains("recusou"), "{e}");
         assert!(app.fontes_ams_de()[0].conectada);
         assert_eq!(senha_no_cofre(&app), "senha-secreta");
-        // Outro endereço não é troca de credencial.
-        let e = app.adicionar_fonte_ams(regravacao("outro.lab", "senha-nova")).unwrap_err();
-        assert!(e.contains("conectada"), "{e}");
 
         r.lock().unwrap().recusar = false;
         assert!(app.adicionar_fonte_ams(regravacao("ams.lab", "senha-nova")).unwrap().conectada);
         assert_eq!(senha_no_cofre(&app), "senha-nova");
+        // Outro endereço, sem `regravar`: também substitui, sem herdar o certificado.
+        let outra = FonteAmsEntrada {
+            senha: "senha-3".into(),
+            ..entrada("ams-1", "outro.lab")
+        };
+        assert_eq!(app.adicionar_fonte_ams(outra).unwrap().host, "outro.lab");
+        assert_eq!(senha_no_cofre(&app), "senha-3");
         assert_eq!(app.fontes_ams_de().len(), 1);
+        let disco = arquivo(&pasta).unwrap();
+        assert!(disco.contains("outro.lab") && !disco.contains("ams.lab"), "{disco}");
         assert_eq!(
             chamadas(&r),
-            ["login ams-1", "nes", "login ams-1", "login ams-1", "fechou"]
+            ["login ams-1", "nes", "login ams-1", "login ams-1", "fechou", "login ams-1", "fechou"]
         );
         let fixado = Some("ab12".to_string());
-        assert_eq!(r.lock().unwrap().certificados, [None, fixado.clone(), fixado]);
+        assert_eq!(r.lock().unwrap().certificados, [None, fixado.clone(), fixado, None]);
     }
 
     #[test]
