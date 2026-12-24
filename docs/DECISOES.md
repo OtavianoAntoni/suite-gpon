@@ -434,3 +434,39 @@ Do relatório de lacunas do adaptador A: os dois itens que **só dependiam de c�
 `get_performance`, histórico de registro, tarefas, backup e `ack/clear_alarm` seguem sem comando medido: agora a
 tela diz o motivo, mas o comando só sai de documento oficial (pesquisa R2 de 24/12 achou apenas indício de
 terceiro; ver relatório).
+
+---
+
+## 2026-12-24 (3) — ajuda `?` do NE (autorizada) e licenças do AMS: OAD é trial vencida
+
+**Duas leituras ao vivo, autorizadas pelo dono** (nada executado nos comandos, nada escrito).
+
+### Ajuda do CLI (`?`) — 1 login, 1 sessão, 20 consultas, na OLT 7360 `CLND-01`
+
+- **`show equipment ont index sn:<...> : search ONT AID by SN`** existe — a busca de ONT por serial **no NE**
+  deixou de ser boato: é comando único, sem varredura (a resposta da ajuda está na transcrição local
+  `suite-gpon-evidence/cli-help-20261224/`).
+- Confirmadas as famílias para: `show equipment ont interface <AID> [detail|xml]` (+ `info configure equipment
+  ont interface <AID> flat`), `show equipment ont operational-data <AID>`, `show equipment ont tc-layer`
+  (`olt-side`/`ont-side`/`olt-side-on-demand`), `show software-mngt upload-download|database|upgrade-status`,
+  `admin software-mngt database upload|download`, `show vlan …`, `show trouble-shooting statistics …`,
+  `show qos … bandwidth-profile|tc-to-qmap`.
+- **Armadilha da R1 registrada:** a ajuda mostra `<CR> : execute command` depois de `interface`, `operational-data`
+  e `index` — o CLI aceita o comando **sem** AID/serial. É exatamente o que a R1 proíbe; o código só pode mandar
+  com AID completo ou `sn:<serial>` completo.
+- Nenhum nome `tcont`/`gemport` nos níveis consultados (o NE fala "GEM-based"/`tc-layer`).
+- Nada foi executado: **formato de saída, custo e argumentos depois do AID seguem não medidos** — cada comando real
+  pede autorização nova (lista em `docs/MEDICAO-PENDENTE-A.md` §2).
+
+### Licenças do AMS (JMX, leitura) — `licenseService.findAllLicenses(false)` → 7 licenças
+
+- **OAD: TRIAL, `oad.Subscribers=3000`, vencida em 13/03/2025** (produto 5529 OAD 9.7.10 está implantado, licença
+  não vale). O contador de uso marcava 103.591.
+- **IDM: comercial, sem validade**; `hasLicenseForNeRelease("iSAM.6.2")` = true. CORE, APC, iSAM.5.7, iSAM.6.2 e
+  ISAM Features: comerciais.
+- O `( )` vazio na árvore de licenças (CORE/OAD) é descrição vazia, **não** falta de licença; o ícone vermelho do
+  OAD estava certo.
+- Consequência: **alarme pelo AMS/OAD não é caminho disponível** hoje; alarme segue no TL1 (`RTRV-ALM-ALL`).
+
+Evidência local: `suite-gpon-evidence/cli-help-20261224/INDEX.md`,
+`suite-gpon-evidence/ams-licencas-20261224/INDEX.md`.
