@@ -74,11 +74,25 @@ pub fn autenticar<S: Read + Write>(
     let q = receber(s)?;
     match q[0] {
         r::AUTH_COMPLETE => Ok(()),
-        r::AUTH_REJECTED => Err(Erro::Recusado(
-            "o AMS recusou usuário/senha; NÃO repetir (bloqueio de conta)".into(),
-        )),
+        r::AUTH_REJECTED => Err(Erro::Recusado(format!(
+            "o AMS recusou usuário/senha; NÃO repetir (bloqueio de conta). {}",
+            texto_da_recusa(&q[1..])
+        ))),
         r::AUTH_CHALLENGE => Err(protocolo("desafio inesperado para PLAIN")),
         o => Err(protocolo(format!("opcode 0x{o:02x} durante a autenticação"))),
+    }
+}
+
+/// O que o servidor mandou junto do `AUTH_REJECTED`, se mandou algo (é o que diz o motivo).
+fn texto_da_recusa(resto: &[u8]) -> String {
+    let texto: String = String::from_utf8_lossy(resto)
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(300)
+        .collect();
+    match texto.trim() {
+        "" => "AUTH_REJECTED sem texto".into(),
+        t => format!("Texto do servidor: {t}"),
     }
 }
 
@@ -315,6 +329,24 @@ mod testes {
         let e = autenticar(&mut s, &caps_plain(), "u", "s").unwrap_err();
         assert!(matches!(e, Erro::Recusado(_)));
         assert_eq!(s.enviados().len(), 1);
+        assert!(e.to_string().contains("sem texto") && !e.limite_de_sessoes(), "{e}");
+    }
+
+    #[test]
+    fn texto_da_recusa_chega_ao_erro_e_separa_limite_de_sessoes() {
+        for (texto, limite) in [
+            ("Max number of sessions reached", true),
+            ("SESSION LIMIT exceeded", true),
+            ("invalid password", false),
+            ("session expired", false),
+        ] {
+            let mut quadro = vec![6];
+            quadro.extend_from_slice(texto.as_bytes());
+            let mut s = Roteiro::novo(&[quadro]);
+            let e = autenticar(&mut s, &caps_plain(), "u", "s").unwrap_err();
+            assert!(e.to_string().contains(texto), "{e}");
+            assert_eq!(e.limite_de_sessoes(), limite, "{texto}");
+        }
     }
 
     #[test]
