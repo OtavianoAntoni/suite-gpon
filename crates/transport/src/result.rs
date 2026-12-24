@@ -209,6 +209,45 @@ pub struct OperationalData {
     pub last_restart_reason: Option<String>,
     /// Texto cru do NE (ex.: `dying-gasp`).
     pub down_reason: Option<String>,
+    /// Inventário e configuração do mesmo AID (`interface … detail` e `info configure … flat`).
+    pub ficha: FichaOnu,
+    /// Por que a ficha veio incompleta (comando falhou). `None` = os comandos responderam.
+    pub aviso_ficha: Option<String>,
+}
+
+/// Inventário e configuração de **uma** ONT, em texto cru do NE (7360, 24/12/2026).
+/// `None` = a saída não trouxe o campo (nunca zero nem vazio inventado).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FichaOnu {
+    // show equipment ont interface <aid> detail
+    pub vendor_id: Option<String>,
+    pub equip_id: Option<String>,
+    pub eqpt_ver_num: Option<String>,
+    pub sw_ver_act: Option<String>,
+    pub sw_ver_psv: Option<String>,
+    pub num_tconts: Option<String>,
+    pub num_trf_sched: Option<String>,
+    pub num_prio_queues: Option<String>,
+    pub act_ont_type: Option<String>,
+    pub actual_us_rate: Option<String>,
+    pub template_name: Option<String>,
+    pub cfgfile1_ver_act: Option<String>,
+    pub cfgfile1_ver_psv: Option<String>,
+    pub cfgfile2_ver_act: Option<String>,
+    pub cfgfile2_ver_psv: Option<String>,
+    pub oper_spec_ver: Option<String>,
+    pub sn_bundle_status: Option<String>,
+    pub act_txpower_ctrl: Option<String>,
+    pub auto_prov_status: Option<String>,
+    // info configure equipment ont interface <aid> flat (só traz o que foge do padrão)
+    pub admin_state: Option<String>,
+    pub planned_us_rate: Option<String>,
+    pub subsloc_id: Option<String>,
+    pub fec_up: Option<String>,
+    pub sw_ver_pland: Option<String>,
+    pub sw_dnload_version: Option<String>,
+    pub plnd_var: Option<String>,
+    pub voip_allowed: Option<String>,
 }
 
 /// Resultado de um `exec` — sempre tipado, nunca um blob de texto.
@@ -310,6 +349,8 @@ mod tests {
             tod_sync: false,
             last_restart_reason: None,
             down_reason: Some("dying-gasp".into()),
+            ficha: FichaOnu::default(),
+            aviso_ficha: None,
         });
         assert_eq!(r.tipo(), "operational");
         let CanonicalResult::Operational(d) = r else { panic!("operational") };

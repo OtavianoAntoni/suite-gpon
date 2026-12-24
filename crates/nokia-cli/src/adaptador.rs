@@ -3,7 +3,7 @@
 //!
 //! | Operação | Canal |
 //! |---|---|
-//! | `list_sources`, `list_olts`, `get_olt_info`, `list_pon_ports`, `list_onus`, `list_profiles`, `get_profile`, `get_onu_optical`, dados operacionais, `find_onu_by_sn` (só SN) | CLI |
+//! | `list_sources`, `list_olts`, `get_olt_info`, `list_pon_ports`, `list_onus`, `list_profiles`, `get_profile`, `get_onu_optical`, dados operacionais (com a ficha), `find_onu_by_sn` (só SN) | CLI |
 //! | `get_onu`, `list_alarms` | TL1 |
 //! | o resto | `NaoSuportado` (os dois canais recusam; não se inventa comando) |
 //!

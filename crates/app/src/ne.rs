@@ -14,6 +14,7 @@ use crate::ao_vivo::{self, ConfigAoVivo, FonteAoVivoEntrada};
 use crate::guarda::{agora_utc, Auditoria, Guarda, Pedido, RegistroAuditoria, TipoEscrita};
 use gpon_cofre::Cofre;
 use gpon_transport::analise::{agrupar_massiva, JANELA_PADRAO_MIN};
+use gpon_transport::result::FichaOnu;
 use gpon_transport::testing::bloquear;
 use gpon_transport::{
     CanonicalCmd, CanonicalResult, CriterioBusca, Module, OltId, OnuId, OrdemOnu, Page, PonRef,
@@ -399,7 +400,35 @@ pub struct OnuDto {
     pub ultimo_up: Option<String>,
     /// `None` = o NE não informou o motivo ("LOS", "DyingGasp").
     pub motivo_queda: Option<String>,
+    /// Ficha do AID: só o `get_onu` preenche (a listagem não pergunta ONU por ONU — R1).
+    #[serde(flatten)]
+    pub ficha: FichaDto,
+    pub aviso_ficha: Option<String>,
 }
+
+macro_rules! ficha_dto {
+    ($($campo:ident),+ $(,)?) => {
+        /// [`FichaOnu`] na tela. `None` = o NE não informou.
+        #[derive(Serialize, Debug, Clone, Default)]
+        pub struct FichaDto { $(pub $campo: Option<String>,)+ }
+
+        impl From<FichaOnu> for FichaDto {
+            fn from(f: FichaOnu) -> Self {
+                // desestrutura sem `..`: campo novo no núcleo quebra a compilação aqui
+                let FichaOnu { $($campo,)+ } = f;
+                Self { $($campo,)+ }
+            }
+        }
+    };
+}
+
+ficha_dto!(
+    vendor_id, equip_id, eqpt_ver_num, sw_ver_act, sw_ver_psv, num_tconts, num_trf_sched,
+    num_prio_queues, act_ont_type, actual_us_rate, template_name, cfgfile1_ver_act,
+    cfgfile1_ver_psv, cfgfile2_ver_act, cfgfile2_ver_psv, oper_spec_ver, sn_bundle_status,
+    act_txpower_ctrl, auto_prov_status, admin_state, planned_us_rate, subsloc_id, fec_up,
+    sw_ver_pland, sw_dnload_version, plnd_var, voip_allowed,
+);
 
 #[derive(Serialize, Debug, Clone)]
 pub struct PaginaOnusDto {
@@ -533,6 +562,8 @@ fn onu_dto(o: &gpon_transport::Onu) -> OnuDto {
         ultima_queda: o.ultima_queda.clone(),
         ultimo_up: o.ultimo_up.clone(),
         motivo_queda: o.motivo_queda.clone(),
+        ficha: FichaDto::default(),
+        aviso_ficha: None,
     }
 }
 
@@ -695,13 +726,25 @@ pub fn onu_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<OnuDto, String>
     match bloquear(t.exec(CanonicalCmd::GetOnu { onu: OnuId::novo(onu) })).map_err(falha)? {
         CanonicalResult::Onu(o) => {
             let mut dto = onu_dto(&o);
-            // Sem motivo na leitura principal: tenta o `down-reason` dos dados operacionais.
-            // Melhor esforço — a falha aqui não derruba o detalhe (o campo fica `None`).
-            if dto.motivo_queda.is_none() {
-                let cmd = CanonicalCmd::GetOnuOperationalData { onu: o.id.clone() };
-                if let Ok(CanonicalResult::Operational(d)) = bloquear(t.exec(cmd)) {
-                    dto.motivo_queda = d.down_reason;
+            // `down-reason` e ficha do mesmo AID. Melhor esforço: a falha não derruba o detalhe.
+            let cmd = CanonicalCmd::GetOnuOperationalData { onu: o.id.clone() };
+            match bloquear(t.exec(cmd)) {
+                Ok(CanonicalResult::Operational(d)) => {
+                    dto.motivo_queda = dto.motivo_queda.or(d.down_reason);
+                    for (campo, da_ficha) in [
+                        (&mut dto.vendor, &d.ficha.vendor_id),
+                        (&mut dto.modelo_hw, &d.ficha.equip_id),
+                        (&mut dto.modelo_sw, &d.ficha.sw_ver_act),
+                    ] {
+                        if campo.is_empty() {
+                            campo.clone_from(da_ficha.as_ref().unwrap_or(&String::new()));
+                        }
+                    }
+                    dto.ficha = d.ficha.into();
+                    dto.aviso_ficha = d.aviso_ficha;
                 }
+                Ok(outro) => dto.aviso_ficha = Some(format!("dados operacionais: veio {}", outro.tipo())),
+                Err(e) => dto.aviso_ficha = Some(falha(e)),
             }
             Ok(dto)
         }
@@ -1031,6 +1074,9 @@ pub struct OperacionalDto {
     pub tod_sync: Option<bool>,
     pub last_restart_reason: Option<String>,
     pub down_reason: Option<String>,
+    #[serde(flatten)]
+    pub ficha: FichaDto,
+    pub aviso_ficha: Option<String>,
     pub modulo: String,
 }
 
@@ -1051,6 +1097,8 @@ pub fn operacional_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<Operaci
             tod_sync: Some(d.tod_sync),
             last_restart_reason: d.last_restart_reason,
             down_reason: d.down_reason,
+            ficha: d.ficha.into(),
+            aviso_ficha: d.aviso_ficha,
             modulo: ne.modulo(),
         }),
         outro => Err(format!("dados operacionais: veio {}", outro.tipo())),
@@ -1635,6 +1683,74 @@ mod testes {
         assert_eq!(onu_de(&app, &f, "ont-1-1-1-1-6").unwrap().motivo_queda, None);
         let e = operacional_de(&app, &f, "ont-1-1-1-1-6").expect_err("sem medição");
         assert!(e.contains("não devolveu dados operacionais"), "{e}");
+    }
+
+    /// Fonte ao vivo com o adaptador A inteiro (CLI + TL1) sobre transcrições, sem rede.
+    /// Devolve o registro do que iria ao socket da CLI.
+    fn ne_ao_vivo_a() -> (Aplicacao, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use gpon_nokia_cli::adaptador::AdaptadorA;
+        use gpon_nokia_cli::replay::{ReplaySessao, FIXTURES_7360};
+        use gpon_nokia_cli::transport::{CliConfig, CliTransport};
+        // a óptica gravada é da ONT 5; aqui ela é reendereçada para a 9 só para o teste
+        let optica = include_str!("../../nokia-cli/fixtures/optics.xml").replace("1/1/1/1/5", "1/1/1/1/9");
+        let mut gravacoes = FIXTURES_7360.to_vec();
+        gravacoes.push(("show equipment ont optics 1/1/1/1/9 xml", optica.as_str()));
+        let cli = ReplaySessao::nova(&gravacoes);
+        let pedidos = cli.pedidos();
+        let ont = RTRV_ONT.replace("ONT-1-1-5-16-5", "ONT-1-1-1-1-9");
+        let tl1 = gpon_tl1::transport::Tl1Transport::novo(
+            gpon_tl1::transport::Tl1Config::novo("ne-a", "olt-a", "10.0.0.11"),
+            Box::new(gpon_tl1::sessao::SessaoTl1Roteirizada::nova(&[(
+                "RTRV-ONT::ONT-1-1-1-1-9::;",
+                ont.as_str(),
+            )])),
+        );
+        let cli = CliTransport::novo(CliConfig::padrao("olt-a", "ne-a", "10.0.0.11"), Box::new(cli));
+        let mut ne = Arc::into_inner(ne_ao_vivo()).expect("único dono");
+        ne.fonte = SourceId::novo("ne-a");
+        ne.olt_ids = vec![OltId::novo("olt-a")];
+        ne.transporte = Some(Box::new(AdaptadorA::novo(cli, Some(tl1))));
+        let app = app();
+        app.nes.write().unwrap().push(Arc::new(ne));
+        (app, pedidos)
+    }
+
+    const COMANDOS_DO_AID_9: [&str; 3] = [
+        "show equipment ont operational-data 1/1/1/1/9",
+        "show equipment ont interface 1/1/1/1/9 detail",
+        "info configure equipment ont interface 1/1/1/1/9 flat",
+    ];
+
+    #[test]
+    fn onu_dto_na_fonte_ao_vivo_sai_preenchido_das_transcricoes() {
+        let (app, pedidos) = ne_ao_vivo_a();
+        let o = onu_de(&app, "ne-a", "ont-1-1-1-1-9").expect("get_onu");
+        assert_eq!(
+            (o.vendor.as_str(), o.modelo_hw.as_str(), o.modelo_sw.as_str()),
+            ("ALCL", "MODELO-HGU-0000", "3FE00000IJJJ31")
+        );
+        assert_eq!(o.motivo_queda.as_deref(), Some("dying-gasp"));
+        assert_eq!(o.ficha.admin_state.as_deref(), Some("up"));
+        assert_eq!(o.ficha.planned_us_rate.as_deref(), Some("nominal-line-rate"));
+        assert_eq!(o.ficha.num_tconts.as_deref(), Some("32"));
+        assert_eq!(o.ficha.cfgfile2_ver_psv, None);
+        assert_eq!(o.aviso_ficha, None);
+        assert_eq!(*pedidos.lock().unwrap(), COMANDOS_DO_AID_9);
+        // os campos da ficha saem planos no JSON que a tela lê
+        let json = serde_json::to_value(&o).unwrap();
+        assert_eq!(json["admin_state"], "up");
+    }
+
+    /// O que a tela faz ao abrir uma ONU: óptica + dados operacionais. Quatro comandos, um AID.
+    #[test]
+    fn abrir_o_detalhe_manda_so_os_comandos_daquele_aid() {
+        let (app, pedidos) = ne_ao_vivo_a();
+        optica_de(&app, "ne-a", "ont-1-1-1-1-9").expect("óptica");
+        let d = operacional_de(&app, "ne-a", "ont-1-1-1-1-9").expect("operacional");
+        assert_eq!(d.ficha.equip_id.as_deref(), Some("MODELO-HGU-0000"));
+        let mut esperados = vec!["show equipment ont optics 1/1/1/1/9 xml"];
+        esperados.extend(COMANDOS_DO_AID_9);
+        assert_eq!(*pedidos.lock().unwrap(), esperados);
     }
 
     #[test]

@@ -243,6 +243,56 @@
 
 	const simNao = (v: boolean | null) => (v === null ? 'não informado' : v ? 'sim' : 'não');
 
+	/** Ficha do AID (`interface … detail` e `info configure … flat`): chega com os dados operacionais. */
+	const CAMPOS_FICHA = [
+		['Admin state', 'admin_state'],
+		['Tipo (act-ont-type)', 'act_ont_type'],
+		['Equipment ID', 'equip_id'],
+		['Versão de hardware (eqpt-ver-num)', 'eqpt_ver_num'],
+		['Software ativo', 'sw_ver_act'],
+		['Software passivo', 'sw_ver_psv'],
+		['Software planejado', 'sw_ver_pland'],
+		['Software a baixar', 'sw_dnload_version'],
+		['US rate atual', 'actual_us_rate'],
+		['US rate planejado', 'planned_us_rate'],
+		['FEC upstream', 'fec_up'],
+		['T-CONTs', 'num_tconts'],
+		['Traffic schedulers', 'num_trf_sched'],
+		['Filas de prioridade', 'num_prio_queues'],
+		['Template', 'template_name'],
+		['Subscriber location ID', 'subsloc_id'],
+		['PLND var', 'plnd_var'],
+		['VoIP allowed', 'voip_allowed'],
+		['Cfgfile 1 ativo', 'cfgfile1_ver_act'],
+		['Cfgfile 1 passivo', 'cfgfile1_ver_psv'],
+		['Cfgfile 2 ativo', 'cfgfile2_ver_act'],
+		['Cfgfile 2 passivo', 'cfgfile2_ver_psv'],
+		['OMCI oper spec', 'oper_spec_ver'],
+		['SN bundle status', 'sn_bundle_status'],
+		['Tx power control', 'act_txpower_ctrl'],
+		['Auto provisioning', 'auto_prov_status']
+	] as const;
+	type Ficha = Partial<
+		Record<(typeof CAMPOS_FICHA)[number][1] | 'vendor_id' | 'aviso_ficha', string | null>
+	>;
+	let ficha = $derived(
+		operacional?.chave === chaveAuth ? (operacional.dto as (OperacionalDto & Ficha) | undefined) : undefined
+	);
+	/** Óptica e operacional da ONU aberta (nunca os da ONU anterior). */
+	let opticaAtual = $derived(optica?.chave === chaveAuth ? optica : null);
+	let operacionalAtual = $derived(operacional?.chave === chaveAuth ? operacional : null);
+	/** Valor que depende de uma leitura: distingue "lendo" e "falhou" de "o NE não informou". */
+	function lido(
+		leitura: { lendo: boolean; erro?: string } | null,
+		valor: string | number | null | undefined
+	) {
+		if (valor !== null && valor !== undefined && valor !== '') return valor;
+		if (leitura?.lendo) return 'lendo…';
+		return leitura?.erro ? 'não lido' : 'não informado';
+	}
+	const statusOperacional = (estado: string) =>
+		estado === 'online' ? 'up' : estado === '?' ? 'não informado' : 'down';
+
 	async function verPerfil(kind: string, nome: string) {
 		if (!ponte || !fonteSel) return;
 		const lista = chavePerfis;
@@ -1769,23 +1819,23 @@
 							<div><dt>Alias</dt><dd>{onuSel.nome || '—'}</dd></div>
 							<div><dt>SN</dt><dd class="mono">{onuSel.sn}</dd></div>
 							<div><dt>Running Status</dt><dd>{onuSel.estado}</dd></div>
-							<div><dt>Terminal Type</dt><dd>{onuSel.modelo_hw || 'não informado'}</dd></div>
-							<div><dt>Software Version</dt><dd>{onuSel.modelo_sw || 'não informado'}</dd></div>
-						<div><dt>Vendor</dt><dd>{onuSel.vendor || 'não informado'}</dd></div>
+							<div class="destaque"><dt>Operational Status</dt><dd>{statusOperacional(onuSel.estado)}</dd></div>
+							<div class="destaque">
+								<dt>Down reason</dt>
+								<dd>{lido(operacionalAtual, operacionalAtual?.dto?.down_reason ?? onuSel.motivo_queda)}</dd>
+							</div>
+							<div class="destaque"><dt>Rx (dBm)</dt><dd>{lido(opticaAtual, opticaAtual?.dto?.rx_dbm)}</dd></div>
+							<div class="destaque"><dt>Tx (dBm)</dt><dd>{lido(opticaAtual, opticaAtual?.dto?.tx_dbm)}</dd></div>
+							<div><dt>Terminal Type</dt><dd>{lido(operacionalAtual, onuSel.modelo_hw || ficha?.equip_id)}</dd></div>
+							<div><dt>Software Version</dt><dd>{lido(operacionalAtual, onuSel.modelo_sw || ficha?.sw_ver_act)}</dd></div>
+						<div><dt>Vendor</dt><dd>{lido(operacionalAtual, onuSel.vendor || ficha?.vendor_id)}</dd></div>
 						<div><dt>MAC</dt><dd class="mono">{onuSel.mac || 'não informado'}</dd></div>
 							<div><dt>Ranging Value (m)</dt><dd>{onuSel.distancia_m ?? 'não informado'}</dd></div>
 							<div><dt>PON</dt><dd>{caminhoPon(onuSel.rack, onuSel.subrack, onuSel.slot, onuSel.porta)}</dd></div>
 							<div><dt>descrição</dt><dd>{onuSel.descricao || '—'}</dd></div>
 							<div><dt>Last Down Time</dt><dd>{onuSel.ultima_queda ?? 'não informado'}</dd></div>
 							<div><dt>Last Up Time</dt><dd>{onuSel.ultimo_up ?? 'não informado'}</dd></div>
-							<div>
-								<dt>Motivo da queda</dt>
-								<dd>
-									{onuSel.motivo_queda ??
-										(operacional?.chave === chaveAuth ? operacional.dto?.down_reason : null) ??
-										'não informado'}
-								</dd>
-							</div>
+
 							<div>
 								<dt>modo de autenticação</dt>
 								<dd data-op="get_onu_auth_mode" tabindex="-1">
@@ -1803,8 +1853,8 @@
 							</div>
 						</dl>
 						<p class="nota">
-							<b>Service Profile</b>, <b>Line Profile</b>, <b>ONU Service Level Profile</b>,
-							<b>Operation Status</b> e <b>Number of Learned MAC Addresses</b> não fazem parte do
+							<b>Service Profile</b>, <b>Line Profile</b>, <b>ONU Service Level Profile</b>
+							e <b>Number of Learned MAC Addresses</b> não fazem parte do
 							contrato da Fase 1 — dependem de operação de Fase 2 (perfis aplicados na ONU e tabela
 							MAC). A tela não inventa esses campos.
 						</p>
@@ -1835,6 +1885,25 @@
 								não foi possível ler os dados operacionais: {operacional.erro}
 							</p>
 							<button class="link" onclick={lerOperacional}>tentar de novo</button>
+						{/if}
+
+						<h2 class="secao">Inventário e estado administrativo</h2>
+						{@render origem(fonteSel?.modulo, 'get_onu')}
+						{#if ficha}
+							{#if ficha.aviso_ficha}
+								<p class="erro-linha" role="alert">ficha incompleta: {ficha.aviso_ficha}</p>
+							{/if}
+							<dl class="campos">
+								{#each CAMPOS_FICHA as [rotulo, campo] (campo)}
+									<div><dt>{rotulo}</dt><dd>{ficha[campo] ?? 'não informado'}</dd></div>
+								{/each}
+							</dl>
+							<button class="link" onclick={lerOperacional}>ler de novo</button>
+						{:else if operacionalAtual?.lendo}
+							<p class="vazio">lendo inventário…</p>
+						{:else}
+							<p class="vazio">inventário não lido (vem junto com os dados operacionais).</p>
+							<button class="link" onclick={lerOperacional}>ler inventário</button>
 						{/if}
 
 						<h2 class="secao" data-op="get_onu_optical" tabindex="-1">Óptica</h2>
@@ -2650,6 +2719,10 @@
 	}
 	.campos dd {
 		margin: 2px 0 0;
+	}
+	.campos .destaque dd {
+		font-size: 16px;
+		font-weight: 700;
 	}
 
 	.acoes {

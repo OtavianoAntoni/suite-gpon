@@ -1,0 +1,26 @@
+show equipment ont interface 1/1/1/1/9 detail
+================================================================================
+interface table (detailed)
+================================================================================
+
+--------------------------------------------------------------------------------
+interface
+--------------------------------------------------------------------------------
+               ont-idx : 1/1/1/1/9                eqpt-ver-num : 3TN00000BDAA01
+            sw-ver-act : 3FE00000IJJJ31             sw-ver-psv : 3FE00000IJJJ09
+             vendor-id : ALCL          
+              equip-id : MODELO-HGU-0000                                       
+      actual-num-slots : 3                      version-number : 3TN00000BDAA01
+            num-tconts : 32                      num-trf-sched : 32            
+       num-prio-queues : 256               auto-sw-planned-ver :               
+  auto-sw-download-ver :               
+                sernum : ALCL:00000009                                         
+          yp-serial-no : ALCL00000009                                          
+         oper-spec-ver : unknown                  act-ont-type : hgu           
+      act-txpower-ctrl : tx-rx                sn-bundle-status : idle          
+      cfgfile1-ver-act : CFGEXEMPLO1          cfgfile1-ver-psv : CFGEXEMPLO0
+      cfgfile2-ver-act : XMLEXEMPLO2          cfgfile2-ver-psv :               
+        actual-us-rate : 1.25g         
+         template-name : DEFAULT                                               
+      auto-prov-status : not-applicable 
+================================================================================
