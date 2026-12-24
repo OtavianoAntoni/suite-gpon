@@ -12,8 +12,8 @@
 //! - **uma sessão por AMS** por execução: abre no cadastro ou no start e é reusada. Sem sessão,
 //!   cada operação do operador faz **uma** tentativa de login com a senha do cofre (sem laço);
 //!   recusa de senha bloqueia as próximas, recusa por limite de sessões não;
-//! - **R1:** busca de ONT só dentro de uma OLT escolhida (`neId`); não existe aqui leitura que
-//!   liste as ONTs de um NE.
+//! - **R1:** busca de ONT só dentro de uma OLT escolhida (`neId`), salvo serial exato; as ONTs e o
+//!   FDB de um NE saem de **uma** consulta com teto, presa àquele `neId`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use ams_jmx::cliente::{self, Cliente, NeAms};
 use ams_jmx::consulta::Achado;
+use ams_jmx::lista::{LeituraNe, MacDoNe, OntDoNe, Posicao};
 use ams_jmx::Erro;
 use gpon_cofre::{Cofre, Segredo};
 use serde::{Deserialize, Serialize};
@@ -114,6 +115,8 @@ pub trait SessaoAms: Send {
     fn buscar_serial_servidor(&mut self, serial: &str) -> Result<Vec<Achado>, Erro>;
     fn buscar_alias(&mut self, ne_id: i64, trecho: &str) -> Result<Vec<Achado>, Erro>;
     fn detalhar_ont(&mut self, moid: &str) -> Result<Vec<Achado>, Erro>;
+    fn listar_onts_do_ne(&mut self, ne_id: i64) -> Result<LeituraNe<OntDoNe>, Erro>;
+    fn listar_fdb_do_ne(&mut self, ne_id: i64) -> Result<LeituraNe<MacDoNe>, Erro>;
     /// `neId` do NE dono do agente (`elementNr` do `moid`).
     fn ne_do_agente(&mut self, element_nr: u32) -> Result<Option<i64>, Erro>;
     /// `false` = a conexão caiu; a sessão tem de ser descartada.
@@ -136,6 +139,12 @@ impl SessaoAms for Cliente {
     }
     fn detalhar_ont(&mut self, moid: &str) -> Result<Vec<Achado>, Erro> {
         Cliente::detalhar_ont(self, moid)
+    }
+    fn listar_onts_do_ne(&mut self, ne_id: i64) -> Result<LeituraNe<OntDoNe>, Erro> {
+        Cliente::listar_onts_do_ne(self, ne_id)
+    }
+    fn listar_fdb_do_ne(&mut self, ne_id: i64) -> Result<LeituraNe<MacDoNe>, Erro> {
+        Cliente::listar_fdb_do_ne(self, ne_id)
     }
     fn ne_do_agente(&mut self, element_nr: u32) -> Result<Option<i64>, Erro> {
         Cliente::ne_do_agente(self, element_nr)
@@ -570,19 +579,67 @@ pub struct BuscaAmsDto {
     pub no_teto: bool,
 }
 
+/// Uma ONT da árvore PON > ONU. `lt`/`pon` vêm do `friendlyName`; `None` = nome fora do padrão.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct OntDoNeDto {
+    pub moid: Option<String>,
+    pub nome_amigavel: Option<String>,
+    pub rack: Option<u32>,
+    pub subrack: Option<u32>,
+    pub lt: Option<u32>,
+    pub pon: Option<u32>,
+    /// Do `friendlyName`; na falta dele, o `ontNr` do `moid`.
+    pub ont: Option<u32>,
+    pub serial: Option<String>,
+    pub alias1: Option<String>,
+    pub alias2: Option<String>,
+    pub loc_id: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct OntsDoNeDto {
+    pub origem: &'static str,
+    pub ne_id: i64,
+    pub olt: String,
+    /// Ordenadas por rack/subrack/LT/PON/ONT; as sem posição no fim.
+    pub onts: Vec<OntDoNeDto>,
+    /// Bateu no teto de linhas: a árvore pode estar incompleta.
+    pub no_teto: bool,
+    /// Tamanho da resposta do AMS e campos do resultado (medição).
+    pub bytes: usize,
+    pub cabecalho: Vec<(String, String)>,
+}
+
+fn ont_do_ne_dto(o: OntDoNe) -> OntDoNeDto {
+    let p = o.posicao;
+    OntDoNeDto {
+        moid: o.moid,
+        nome_amigavel: o.nome_amigavel,
+        rack: p.map(|p| p.rack),
+        subrack: p.map(|p| p.subrack),
+        lt: p.map(|p| p.lt),
+        pon: p.map(|p| p.pon),
+        ont: p.map(|p| p.ont).or(o.ont_nr),
+        serial: o.serial,
+        alias1: o.alias1,
+        alias2: o.alias2,
+        loc_id: o.loc_id,
+    }
+}
+
 /// `…:R1.S1.LT4.PON1.ONT122` → `LT4 · PON 1 · ONT 122 (1/1/4/1/122)`. O caminho **não** sai do
 /// `moid`: `slotNr` não é o número da LT.
 pub fn caminho_legivel(nome_amigavel: &str) -> Option<String> {
-    let caminho = nome_amigavel.rsplit(':').next()?;
-    let mut partes = caminho.split('.');
-    let mut numero = |prefixo: &str| -> Option<u32> {
-        partes.next()?.strip_prefix(prefixo)?.parse().ok()
-    };
-    let (rack, subrack) = (numero("R")?, numero("S")?);
-    let (lt, pon, ont) = (numero("LT")?, numero("PON")?, numero("ONT")?);
-    partes.next().is_none().then(|| {
-        format!("LT{lt} · PON {pon} · ONT {ont} ({rack}/{subrack}/{lt}/{pon}/{ont})")
-    })
+    let Posicao {
+        rack,
+        subrack,
+        lt,
+        pon,
+        ont,
+    } = Posicao::do_nome(nome_amigavel)?;
+    Some(format!(
+        "LT{lt} · PON {pon} · ONT {ont} ({rack}/{subrack}/{lt}/{pon}/{ont})"
+    ))
 }
 
 fn ont_dto(a: &Achado) -> OntAmsDto {
@@ -903,6 +960,47 @@ impl Aplicacao {
         })
     }
 
+    /// A OLT tem de estar na lista deste AMS; depois, uma leitura na mesma sessão.
+    fn ler_ne_ams<T>(
+        &self,
+        fonte: &str,
+        ne_id: i64,
+        leitura: impl FnOnce(&mut dyn SessaoAms) -> Result<T, Erro>,
+    ) -> Result<(String, T), String> {
+        let f = self.ams.achar(fonte)?;
+        let cofre = self.cofre.as_ref();
+        self.na_fonte(&f, |conexao| {
+            let olt = self
+                .ams
+                .nes(&f, conexao, cofre)?
+                .into_iter()
+                .find(|n| n.ne_id == ne_id)
+                .ok_or_else(|| format!("a OLT neId {ne_id} não está na lista deste AMS"))?;
+            let lido = self.ams.na_sessao(&f, conexao, cofre, leitura)?;
+            Ok((olt.nome, lido))
+        })
+    }
+
+    /// As ONTs de uma OLT, pelo inventário do AMS (árvore PON > ONU).
+    pub fn onts_do_ne_ams(&self, fonte: &str, ne_id: i64) -> Result<OntsDoNeDto, String> {
+        let (olt, lidas) = self.ler_ne_ams(fonte, ne_id, |s| s.listar_onts_do_ne(ne_id))?;
+        Ok(OntsDoNeDto {
+            origem: ORIGEM,
+            ne_id,
+            olt,
+            no_teto: lidas.no_teto,
+            bytes: lidas.bytes,
+            cabecalho: lidas.cabecalho,
+            onts: lidas.itens.into_iter().map(ont_do_ne_dto).collect(),
+        })
+    }
+
+    /// MACs aprendidos nas ONTs de uma OLT, pelo AMS.
+    pub fn fdb_do_ne_ams(&self, fonte: &str, ne_id: i64) -> Result<LeituraNe<MacDoNe>, String> {
+        self.ler_ne_ams(fonte, ne_id, |s| s.listar_fdb_do_ne(ne_id))
+            .map(|(_, lidas)| lidas)
+    }
+
     /// Uma ONT pelo `moid` que a busca devolveu.
     pub fn detalhe_ont_ams(&self, fonte: &str, moid: &str) -> Result<OntAmsDto, String> {
         let f = self.ams.achar(fonte)?;
@@ -1024,6 +1122,33 @@ mod testes {
         fn detalhar_ont(&mut self, moid: &str) -> Result<Vec<Achado>, Erro> {
             self.registrar(format!("detalhe {moid}"))?;
             Ok(Vec::new())
+        }
+        fn listar_onts_do_ne(&mut self, ne_id: i64) -> Result<LeituraNe<OntDoNe>, Erro> {
+            self.registrar(format!("onts {ne_id}"))?;
+            if self.roteiro.lock().unwrap().sem_pai {
+                return Err(Erro::Servidor("negado".into()));
+            }
+            Ok(LeituraNe {
+                itens: vec![OntDoNe {
+                    moid: Some("/elementNr=149/ontNr=7".into()),
+                    nome_amigavel: Some("OLT-TESTE:R1.S1.LT4.PON1.ONT7".into()),
+                    posicao: Posicao::do_nome("R1.S1.LT4.PON1.ONT7"),
+                    slot_nr: None,
+                    port_nr: None,
+                    ont_nr: Some(7),
+                    serial: Some("TESTE0000001".into()),
+                    alias1: None,
+                    alias2: None,
+                    loc_id: None,
+                }],
+                bytes: 10,
+                no_teto: false,
+                cabecalho: Vec::new(),
+            })
+        }
+        fn listar_fdb_do_ne(&mut self, ne_id: i64) -> Result<LeituraNe<MacDoNe>, Erro> {
+            self.registrar(format!("fdb {ne_id}"))?;
+            Err(Erro::Protocolo("nenhuma linha de FDB".into()))
         }
         fn viva(&self) -> bool {
             self.viva
@@ -1158,6 +1283,22 @@ mod testes {
         assert_eq!((olts[0].ne_id, olts[0].regiao.as_str(), olts[0].origem), (9, "PAP 3", "AMS"));
         app.olts_ams_de("a").unwrap();
         assert_eq!(chamadas(&r), ["login a", "nes"]);
+    }
+
+    #[test]
+    fn onts_do_ne_na_mesma_sessao_e_o_erro_do_ams_nao_vira_lista_vazia() {
+        let pasta = Pasta::nova("onts-do-ne");
+        let (app, r) = app(&pasta, &[]);
+        app.adicionar_fonte_ams(entrada("a", "ams.lab")).unwrap();
+        let lidas = app.onts_do_ne_ams("a", 9).unwrap();
+        assert_eq!((lidas.olt.as_str(), lidas.onts.len()), ("OLT-TESTE", 1));
+        let ont = &lidas.onts[0];
+        assert_eq!((ont.lt, ont.pon, ont.ont), (Some(4), Some(1), Some(7)));
+        assert!(app.fdb_do_ne_ams("a", 9).unwrap_err().contains("nenhuma linha de FDB"));
+        assert!(app.onts_do_ne_ams("a", 8).unwrap_err().contains("não está na lista"));
+        r.lock().unwrap().sem_pai = true;
+        assert!(app.onts_do_ne_ams("a", 9).unwrap_err().contains("negado"));
+        assert_eq!(chamadas(&r), ["login a", "nes", "onts 9", "fdb 9", "onts 9"]);
     }
 
     #[test]

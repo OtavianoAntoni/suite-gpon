@@ -130,7 +130,7 @@ fn validar(c: &Consulta<'_>) -> Resultado<()> {
 }
 
 /// Põe `novos` na lista do campo `campo` do argumento.
-fn trocar_lista(g: &mut Grafo, argumento: Valor, campo: &str, novos: Vec<Valor>) -> Resultado<()> {
+pub(crate) fn trocar_lista(g: &mut Grafo, argumento: Valor, campo: &str, novos: Vec<Valor>) -> Resultado<()> {
     if let Some(Valor::Ref(i)) = g.campo(argumento, campo) {
         if let Some(Objeto::Colecao { itens, .. }) = g.objetos.get_mut(i) {
             *itens = novos;
