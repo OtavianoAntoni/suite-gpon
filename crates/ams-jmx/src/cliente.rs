@@ -47,6 +47,25 @@ pub struct NeAms {
     pub pap: i64,
 }
 
+/// `Ocorrencia` do `findCustomers` → `Achado` da camada de consulta.
+///
+/// O `findCustomers` **não** traz `friendlyName` nem `neId` de inventário: o `elementNr` do `moid`
+/// (id interno do NE no AMS, que **não** é o `neId`) entra como atributo, com esse nome, para a tela
+/// poder dizer onde a ONT está sem inventar NE.
+fn de_ocorrencia(o: busca::Ocorrencia) -> Achado {
+    let busca::Ocorrencia { serial, moid, atributos } = o;
+    let mut pares: Vec<(String, String)> = atributos.into_iter().map(|a| (a.nome, a.valor)).collect();
+    if let Some(m) = &moid {
+        pares.push(("elementNr".to_string(), m.element_nr.to_string()));
+    }
+    if let Some(s) = serial {
+        if !pares.iter().any(|(n, _)| n == ATRIBUTO_SERIAL) {
+            pares.push((ATRIBUTO_SERIAL.to_string(), s));
+        }
+    }
+    Achado { moid, nome_amigavel: None, ne_id: None, atributos: pares }
+}
+
 /// Serial como o AMS grava: maiúsculas, sem `:` (o NE e o AMS mostram `ALCL:XXXXXXXX`).
 pub fn normalizar_serial(texto: &str) -> Resultado<String> {
     let serial: String = texto
@@ -214,6 +233,23 @@ impl<S: Read + Write> Cliente<S> {
         self.consultar(ne_id, ATRIBUTO_SERIAL, &serial, Operador::Igual)
     }
 
+    /// ONT com exatamente este serial em **qualquer NE do servidor** (sem escolher OLT).
+    ///
+    /// É o `SmaService.findCustomers` com `EQUAL bponOntSerialNumber` e **sem** `neIds` — caminho
+    /// medido ao vivo em 23/12/2026 (1 ONT, ~6 s). Não usa `queryData` sem `neIds`: seria varredura
+    /// no servidor, com custo não medido (R1).
+    pub fn buscar_serial_servidor(&mut self, serial: &str) -> Resultado<Vec<Achado>> {
+        let serial = normalizar_serial(serial)?;
+        let corpo = self.chamar(|c| {
+            busca::mensagem(&serial, Operador::Igual, busca::Alvo::Sma, c)
+        })?;
+        Ok(busca::achados(&corpo)?
+            .itens
+            .into_iter()
+            .map(de_ocorrencia)
+            .collect())
+    }
+
     /// ONTs do NE `ne_id` cujo alias 1 ou 2 contém o trecho. São duas consultas (a condição `OR`
     /// não foi medida), sem repetir a ONT que casar nas duas.
     pub fn buscar_alias(&mut self, ne_id: i64, trecho: &str) -> Resultado<Vec<Achado>> {
@@ -330,6 +366,19 @@ mod testes {
             v.push(ler_quadro(&mut resto).unwrap());
         }
         v
+    }
+
+    #[test]
+    fn busca_no_servidor_usa_find_customers_e_recusa_serial_ruim_antes_do_fio() {
+        let (mut c, saida) = cliente(&[]);
+        let antes = saida.borrow().len();
+        assert!(c.buscar_serial_servidor("abc").is_err(), "serial curto é recusado");
+        assert_eq!(saida.borrow().len(), antes, "entrada recusada não vai ao fio");
+
+        // Serial válido: sai um `invoke` de `findCustomers` (o caminho medido sem `neIds`).
+        assert!(c.buscar_serial_servidor("TESTE0000001").is_err(), "sem resposta roteirizada");
+        let escrito = saida.borrow().clone();
+        assert!(escrito.windows(13).any(|w| w == b"findCustomers"), "esperava findCustomers no fio");
     }
 
     #[test]

@@ -91,7 +91,7 @@ fn main() -> ExitCode {
         let busca = app.buscar_ont_ams("smoke", Some(ne), criterio, &valor)?;
         println!(
             "buscar_ont ({criterio}) em {}: {} resultado(s){}",
-            busca.olt,
+            busca.olt.as_deref().unwrap_or("todo o servidor"),
             busca.itens.len(),
             if busca.no_teto { " (no teto)" } else { "" }
         );

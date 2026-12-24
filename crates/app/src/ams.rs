@@ -100,6 +100,8 @@ impl FonteAmsEntrada {
 pub trait SessaoAms: Send {
     fn listar_nes(&mut self) -> Result<Vec<NeAms>, Erro>;
     fn buscar_serial(&mut self, ne_id: i64, serial: &str) -> Result<Vec<Achado>, Erro>;
+    /// Serial exato em todo o servidor (sem escolher OLT): `findCustomers` sem `neIds`.
+    fn buscar_serial_servidor(&mut self, serial: &str) -> Result<Vec<Achado>, Erro>;
     fn buscar_alias(&mut self, ne_id: i64, trecho: &str) -> Result<Vec<Achado>, Erro>;
     fn detalhar_ont(&mut self, moid: &str) -> Result<Vec<Achado>, Erro>;
     /// `false` = a conexão caiu; a sessão tem de ser descartada.
@@ -113,6 +115,9 @@ impl SessaoAms for Cliente {
     }
     fn buscar_serial(&mut self, ne_id: i64, serial: &str) -> Result<Vec<Achado>, Erro> {
         Cliente::buscar_serial(self, ne_id, serial)
+    }
+    fn buscar_serial_servidor(&mut self, serial: &str) -> Result<Vec<Achado>, Erro> {
+        Cliente::buscar_serial_servidor(self, serial)
     }
     fn buscar_alias(&mut self, ne_id: i64, trecho: &str) -> Result<Vec<Achado>, Erro> {
         Cliente::buscar_alias(self, ne_id, trecho)
@@ -434,8 +439,11 @@ pub struct OntAmsDto {
 #[derive(Serialize, Debug)]
 pub struct BuscaAmsDto {
     pub origem: &'static str,
-    pub ne_id: i64,
-    pub olt: String,
+    /// `None` = busca no **servidor** (serial exato, sem OLT escolhida).
+    pub ne_id: Option<i64>,
+    /// Nome da OLT quando a busca foi dentro de uma; `None` na busca do servidor (cada item traz o
+    /// seu `nome_amigavel`/`ne_id`).
+    pub olt: Option<String>,
     pub criterio: String,
     pub valor: String,
     pub itens: Vec<OntAmsDto>,
@@ -664,7 +672,11 @@ impl Aplicacao {
             .collect())
     }
 
-    /// Busca de ONT **dentro de uma OLT**, por `serial` (exato) ou `alias` (trecho).
+    /// Busca de ONT por `serial` (exato) ou `alias` (trecho).
+    ///
+    /// Serial com `ne_id = None` busca em **todo o servidor** (`findCustomers` sem `neIds` — caminho
+    /// medido ao vivo em 23/12/2026). Alias exige a OLT: o `LIKE` por `bponOntSubscriberId1/2` só foi
+    /// medido com `neIds=[n]`; sem filtro de NE seria varredura no servidor (R1).
     pub fn buscar_ont_ams(
         &self,
         fonte: &str,
@@ -672,11 +684,6 @@ impl Aplicacao {
         criterio: &str,
         valor: &str,
     ) -> Result<BuscaAmsDto, String> {
-        let Some(ne_id) = ne_id else {
-            return Err("escolha uma OLT antes de buscar: a busca no AMS é sempre dentro de uma \
-                        OLT"
-                .into());
-        };
         // Entrada ruim é recusada antes de gastar sessão.
         let (por_serial, valor) = match criterio {
             "serial" => (true, cliente::normalizar_serial(valor)),
@@ -684,29 +691,42 @@ impl Aplicacao {
             outro => return Err(format!("critério desconhecido: {outro} (use serial ou alias)")),
         };
         let valor = valor.map_err(|e| e.to_string())?;
+        if !por_serial && ne_id.is_none() {
+            return Err("busca por alias exige escolher a OLT: no AMS o trecho só foi medido dentro \
+                        de um NE; procurar em todo o servidor seria varredura (R1)"
+                .into());
+        }
 
         let f = self.ams.achar(fonte)?;
         let cofre = self.cofre.as_ref();
-        let (olt, achados) = self.na_fonte(&f, |conexao| {
-            let olt = self
-                .ams
-                .nes(&f, conexao, cofre)?
-                .into_iter()
-                .find(|n| n.ne_id == ne_id)
-                .ok_or_else(|| format!("a OLT neId {ne_id} não está na lista deste AMS"))?;
-            let achados = self.ams.na_sessao(&f, conexao, cofre, |s| {
-                if por_serial {
-                    s.buscar_serial(ne_id, &valor)
-                } else {
-                    s.buscar_alias(ne_id, &valor)
-                }
-            })?;
-            Ok((olt, achados))
+        let (olt, achados) = self.na_fonte(&f, |conexao| match ne_id {
+            Some(ne_id) => {
+                let olt = self
+                    .ams
+                    .nes(&f, conexao, cofre)?
+                    .into_iter()
+                    .find(|n| n.ne_id == ne_id)
+                    .ok_or_else(|| format!("a OLT neId {ne_id} não está na lista deste AMS"))?;
+                let achados = self.ams.na_sessao(&f, conexao, cofre, |s| {
+                    if por_serial {
+                        s.buscar_serial(ne_id, &valor)
+                    } else {
+                        s.buscar_alias(ne_id, &valor)
+                    }
+                })?;
+                Ok((Some(olt.nome), achados))
+            }
+            None => {
+                let achados = self
+                    .ams
+                    .na_sessao(&f, conexao, cofre, |s| s.buscar_serial_servidor(&valor))?;
+                Ok((None, achados))
+            }
         })?;
         Ok(BuscaAmsDto {
             origem: ORIGEM,
             ne_id,
-            olt: olt.nome,
+            olt,
             criterio: criterio.to_string(),
             valor,
             no_teto: achados.len() >= cliente::MAX_ACHADOS as usize,
@@ -794,6 +814,10 @@ mod testes {
         }
         fn buscar_serial(&mut self, ne_id: i64, serial: &str) -> Result<Vec<Achado>, Erro> {
             self.registrar(format!("serial {ne_id} {serial}"))?;
+            Ok(vec![achado()])
+        }
+        fn buscar_serial_servidor(&mut self, serial: &str) -> Result<Vec<Achado>, Erro> {
+            self.registrar(format!("servidor {serial}"))?;
             Ok(vec![achado()])
         }
         fn buscar_alias(&mut self, ne_id: i64, trecho: &str) -> Result<Vec<Achado>, Erro> {
@@ -937,23 +961,37 @@ mod testes {
     }
 
     #[test]
-    fn busca_exige_olt_e_entrada_boa_antes_de_tocar_no_ams() {
+    fn busca_serial_no_servidor_nao_exige_olt_e_alias_exige() {
         let pasta = Pasta::nova("busca");
         let (app, r) = app(&pasta, &[]);
         app.adicionar_fonte_ams(entrada("a", "ams.lab")).unwrap();
 
-        let e = app.buscar_ont_ams("a", None, "serial", "TESTE0000001").unwrap_err();
-        assert!(e.contains("escolha uma OLT"), "{e}");
+        // Alias sem OLT é recusado antes de tocar na sessão (LIKE sem neIds não foi medido — R1).
+        let e = app.buscar_ont_ams("a", None, "alias", "cliente").unwrap_err();
+        assert!(e.contains("exige escolher a OLT"), "{e}");
+        // Entrada ruim idem.
         assert!(app.buscar_ont_ams("a", Some(9), "alias", "%%%").is_err());
         assert!(app.buscar_ont_ams("a", Some(9), "serial", "x").is_err());
         assert!(app.buscar_ont_ams("a", Some(9), "nome", "abc").is_err());
         assert_eq!(chamadas(&r), ["login a"]);
 
+        // Serial sem OLT: busca em TODO o servidor, sem listar os NEs antes.
+        let b = app.buscar_ont_ams("a", None, "serial", "teste:0000001").unwrap();
+        assert_eq!(
+            (b.ne_id, b.olt.as_deref(), b.valor.as_str(), b.no_teto),
+            (None, None, "TESTE0000001", false)
+        );
+        assert_eq!(b.itens.len(), 1);
+        assert_eq!(chamadas(&r), ["login a", "servidor TESTE0000001"]);
+
         let e = app.buscar_ont_ams("a", Some(1), "serial", "TESTE0000001").unwrap_err();
         assert!(e.contains("não está na lista"), "{e}");
 
         let b = app.buscar_ont_ams("a", Some(9), "serial", "teste:0000001").unwrap();
-        assert_eq!((b.olt.as_str(), b.valor.as_str(), b.no_teto), ("OLT-TESTE", "TESTE0000001", false));
+        assert_eq!(
+            (b.ne_id, b.olt.as_deref(), b.valor.as_str(), b.no_teto),
+            (Some(9), Some("OLT-TESTE"), "TESTE0000001", false)
+        );
         let ont = &b.itens[0];
         assert_eq!(ont.caminho.as_deref(), Some("LT4 · PON 1 · ONT 7 (1/1/4/1/7)"));
         assert_eq!(ont.alias1.as_deref(), Some("cliente teste"));
@@ -962,7 +1000,7 @@ mod testes {
         assert!(app.buscar_ont_ams("a", Some(9), "alias", "cliente").unwrap().itens.is_empty());
         assert_eq!(
             chamadas(&r),
-            ["login a", "nes", "serial 9 TESTE0000001", "alias 9 cliente"]
+            ["login a", "servidor TESTE0000001", "nes", "serial 9 TESTE0000001", "alias 9 cliente"]
         );
         assert!(app.detalhe_ont_ams("a", "/elementNr=1/ontNr=1").unwrap_err().contains("não devolveu"));
     }

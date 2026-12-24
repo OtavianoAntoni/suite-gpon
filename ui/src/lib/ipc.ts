@@ -488,8 +488,9 @@ export type CriterioAms = 'serial' | 'alias';
 
 export type BuscaAms = {
 	origem: 'AMS';
-	ne_id: number;
-	olt: string;
+	/** `null` = busca no servidor inteiro (serial exato, sem OLT escolhida). */
+	ne_id: number | null;
+	olt: string | null;
 	criterio: CriterioAms;
 	valor: string;
 	itens: OntAms[];

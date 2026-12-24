@@ -495,3 +495,25 @@ VLAN/GEM/T-CONT (serviço da ONT fica nos nós de bridge/qos, não medidos).
 
 **Prova:** `gpon-nokia-cli` 22 → **32**, `gpon-transport` 33 → **34**, `gpon-app` 52 → **53**, `mock-ne-nokia`
 6+58, `npm run check` 0/0, `npm run build` ok, `cargo check -p suite-gpon --tests` ok.
+
+---
+
+## 2026-12-24 (5) — busca por serial em **todo o servidor AMS** (sem escolher OLT)
+
+Pedido do dono: *"o usuário não precisa saber em qual OLT o SN está"*. Antes, `buscar_ont_ams` recusava
+qualquer busca sem OLT. Agora:
+
+| Onde | Como ficou |
+|---|---|
+| `ams-jmx` | `Cliente::buscar_serial_servidor(serial)` — `SmaService.findCustomers` com `EQUAL bponOntSerialNumber` e **sem** `neIds` (caminho medido ao vivo em 23/12/2026: 1 ONT, ~6 s). Reusa `busca::mensagem`/`busca::achados` (o mesmo que o `ams-probe --find` já usava); **não** usa `queryData` sem `neIds` (varredura, custo não medido — R1). `Ocorrencia` → `Achado`: o `elementNr` do moid entra como atributo próprio (id interno do NE no AMS, **não** é o `neId`) |
+| `gpon-app` | `buscar_ont_ams(fonte, ne_id: None, "serial", valor)` → busca no servidor; **alias sem OLT continua recusado** com motivo (o `LIKE` por `bponOntSubscriberId1/2` só foi medido com `neIds=[n]`). `BuscaAmsDto.ne_id` e `.olt` passaram a `Option` — na busca do servidor `olt = None` e cada item traz o que o AMS deu |
+| tela | a busca por **serial** funciona no servidor AMS sem OLT (título "em todo o servidor"); resultado ganha a coluna **OLT** quando a busca é ampla (`friendlyName` → nome do NE; sem ele, `NE elementNr N`); alias continua pedindo a OLT e explica |
+
+**Prova:** `ams-jmx` 73 → **76** (`busca_no_servidor_usa_find_customers_e_recusa_serial_ruim_antes_do_fio`),
+`gpon-app` 53 (`busca_serial_no_servidor_nao_exige_olt_e_alias_exige`, que também confere que a busca ampla
+**não** lista NEs antes: `login a`, `servidor TESTE0000001`), `npm run check` 0/0, `npm run build` ok,
+`cargo check -p suite-gpon --tests` ok.
+
+**Aberto / não testado:** a busca ampla não foi exercitada contra o AMS real por este código (o caminho é o
+medido em 23/12, mas quem rodou foi o PoC); o `friendlyName` no retorno do `findCustomers` não foi observado —
+por isso a tela cai no `elementNr` quando ele não vier; `elementNr` → `neId`/nome do NE segue sem mapeamento.

@@ -87,18 +87,31 @@
 		untrack(limparBusca);
 	});
 
+	/** Onde a ONT está: nome do NE (quando o AMS manda), senão o `elementNr` do moid. */
+	function ondeEsta(o: OntAms): string {
+		if (o.nome_amigavel) return o.nome_amigavel.split(':')[0];
+		const el = o.outros.find(([n]) => n === 'elementNr')?.[1];
+		if (el) return `NE elementNr ${el}`;
+		return o.ne_id ? `NE ${o.ne_id}` : '—';
+	}
+
 	async function procurar() {
 		const fonte = ams.sel;
 		const olt = ams.olt;
-		if (!fonte || !olt) {
-			erroBusca = 'escolha uma OLT antes de buscar';
+		if (!fonte) {
+			erroBusca = 'escolha um servidor AMS';
+			return;
+		}
+		if (criterio === 'alias' && !olt) {
+			erroBusca = 'busca por alias exige escolher a OLT: no AMS o trecho só foi medido com filtro de NE';
 			return;
 		}
 		limparBusca();
 		buscando = true;
 		const meu = pedido;
 		try {
-			const r = await ponteAms.buscarOnt(fonte, olt.ne_id, criterio, termo);
+			// Serial sem OLT: busca no servidor inteiro (findCustomers sem neIds, medido 23/12).
+			const r = await ponteAms.buscarOnt(fonte, olt?.ne_id ?? null, criterio, termo);
 			if (meu === pedido) busca = r;
 		} catch (e) {
 			if (meu === pedido) erroBusca = texto(e);
@@ -205,7 +218,13 @@
 			</div>
 
 			<div class="bloco consulta">
-				<strong>buscar ONT {ams.olt ? `em ${ams.olt.nome}` : ''}</strong>
+				<strong
+					>buscar ONT {criterio === 'serial' && !ams.olt
+						? 'em todo o servidor'
+						: ams.olt
+							? `em ${ams.olt.nome}`
+							: ''}</strong
+				>
 				<form class="linha" onsubmit={(e) => (e.preventDefault(), procurar())}>
 					<select bind:value={criterio} aria-label="critério da busca no AMS">
 						<option value="serial">Serial</option>
@@ -213,17 +232,20 @@
 					</select>
 					<input
 						bind:value={termo}
-						disabled={!ams.olt}
+						disabled={!ams.sel || (criterio === 'alias' && !ams.olt)}
 						class="mono"
 						aria-label="valor da busca no AMS"
 						autocomplete="off"
-						placeholder={!ams.olt
-							? 'escolha uma OLT na lista'
+						placeholder={criterio === 'alias' && !ams.olt
+							? 'alias exige escolher a OLT'
 							: criterio === 'serial'
-								? 'ex.: ALCL e 8 hexadecimais'
+								? 'ex.: ALCL e 8 hexadecimais (todo o servidor)'
 								: 'trecho do alias (mín. 3)'}
 					/>
-					<button type="submit" disabled={!ams.olt || !termo.trim() || buscando}>
+					<button
+						type="submit"
+						disabled={!ams.sel || (criterio === 'alias' && !ams.olt) || !termo.trim() || buscando}
+					>
 						{buscando ? 'buscando…' : 'buscar'}
 					</button>
 				</form>
@@ -231,18 +253,24 @@
 				{#if erroBusca}<p class="falha" role="alert">{erroBusca}</p>{/if}
 				{#if busca}
 					<p class="meta">
-						origem {busca.origem} · {busca.olt} · {busca.criterio} “{busca.valor}” ·
+						origem {busca.origem} · {busca.olt ?? 'todo o servidor'} · {busca.criterio} “{busca.valor}” ·
 						{busca.itens.length} resultado(s){busca.no_teto ? ' (no teto: pode haver mais)' : ''}
 					</p>
 					{#if busca.itens.length}
 						<table>
 							<thead>
-								<tr><th>caminho</th><th>serial</th><th>alias</th></tr>
+								<tr>
+									{#if !busca.olt}<th>OLT</th>{/if}
+									<th>caminho</th><th>serial</th><th>alias</th>
+								</tr>
 							</thead>
 							<tbody>
 								{#each busca.itens as o, i (i)}
 									<tr class:sel={ont === o} onclick={() => abrirOnt(o)}>
 										<!-- o clique (ou Enter) no botão sobe para a linha: uma consulta só -->
+										{#if !busca.olt}
+											<td>{ondeEsta(o)}</td>
+										{/if}
 										<td>
 											<button class="link">{o.caminho ?? o.nome_amigavel ?? 'sem caminho'}</button>
 										</td>
