@@ -35,6 +35,10 @@ entregue como launcher de duplo-clique.
   pelo túnel pelo bastion (`127.0.0.1:19999`), em 6,4 s — **sem mudança de código**;
 - entregue launcher de duplo-clique (sobe o túnel e abre o app), local fora do repo
   (`dev/suite-gpon-ops/`), porque contém endereço interno e credencial do bastion vem do cofre.
+- **depois (dono, 24/12):** com a **VPN da segunda rede** o AMS é alcançado direto — o túnel e o
+  launcher foram **retirados** (guardados só como evidência, fora do repo). No app: cadastrar a fonte
+  AMS com o endereço do próprio AMS e porta 9999, com a VPN ligada. Com a VPN desligada não há rota
+  (medido: timeout em `:9999` e `route print` sem rota para a faixa).
 
 **Aberto:** (1) o AMS conhece 65 NEs e o inventário do bastion tem 112 OLTs Nokia nessa rede — as 47
 restantes não investigadas; (2) traps lidos em 1 OLT só; (3) versão/licenças desse AMS não medidas;
