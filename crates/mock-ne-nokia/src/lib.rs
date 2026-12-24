@@ -11,7 +11,7 @@
 use gpon_domain::ops::Module;
 use gpon_transport::testing::InMemoryTransport;
 use gpon_transport::{
-    result::OperationalData, Alarm, Olt, OltId, Onu, OnuEstado, OnuId, OpticaOnu, PonPort,
+    result::{FichaOnu, OperationalData}, Alarm, Olt, OltId, Onu, OnuEstado, OnuId, OpticaOnu, PonPort,
     PonRef, Profile, ProfileKind,
     Severidade, Source, SourceId, Tecnologia,
 };
@@ -392,6 +392,36 @@ impl Fixture {
                         tod_sync: sim("tod")?,
                         last_restart_reason: texto("restart"),
                         down_reason: texto("down"),
+                        ficha: FichaOnu {
+                            vendor_id: texto("vendor_id"),
+                            equip_id: texto("equip_id"),
+                            eqpt_ver_num: texto("eqpt_ver_num"),
+                            sw_ver_act: texto("sw_ver_act"),
+                            sw_ver_psv: texto("sw_ver_psv"),
+                            num_tconts: texto("num_tconts"),
+                            num_trf_sched: texto("num_trf_sched"),
+                            num_prio_queues: texto("num_prio_queues"),
+                            act_ont_type: texto("act_ont_type"),
+                            actual_us_rate: texto("actual_us_rate"),
+                            template_name: texto("template_name"),
+                            cfgfile1_ver_act: texto("cfgfile1_ver_act"),
+                            cfgfile1_ver_psv: texto("cfgfile1_ver_psv"),
+                            cfgfile2_ver_act: texto("cfgfile2_ver_act"),
+                            cfgfile2_ver_psv: texto("cfgfile2_ver_psv"),
+                            oper_spec_ver: texto("oper_spec_ver"),
+                            sn_bundle_status: texto("sn_bundle_status"),
+                            act_txpower_ctrl: texto("act_txpower_ctrl"),
+                            auto_prov_status: texto("auto_prov_status"),
+                            admin_state: texto("admin_state"),
+                            planned_us_rate: texto("planned_us_rate"),
+                            subsloc_id: texto("subsloc_id"),
+                            fec_up: texto("fec_up"),
+                            sw_ver_pland: texto("sw_ver_pland"),
+                            sw_dnload_version: texto("sw_dnload_version"),
+                            plnd_var: texto("plnd_var"),
+                            voip_allowed: texto("voip_allowed"),
+                        },
+                        aviso_ficha: None,
                     };
                     t.operacionais.push((onu, d));
                 }

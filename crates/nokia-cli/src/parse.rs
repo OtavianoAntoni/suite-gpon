@@ -4,7 +4,7 @@
 //! Formato `xml` de `show equipment ont status pon … xml` / `show equipment ont optics … xml`
 //! e as tabelas de `show equipment slot` / `info configure qos profiles … flat`.
 
-use gpon_transport::result::OperationalData;
+use gpon_transport::result::{FichaOnu, OperationalData};
 use gpon_transport::ProfileKind;
 
 /// Uma linha de `<instance>` do `show equipment ont status pon … xml`.
@@ -254,7 +254,138 @@ pub fn parse_operational_data(
         tod_sync: sim(8, "tod sync")?,
         last_restart_reason: cru(9),
         down_reason: cru(10),
+        ficha: FichaOnu::default(),
+        aviso_ficha: None,
     }))
+}
+
+/// Chaves que abrem uma linha do `… interface <aid> detail`. Linha que não começa por uma delas
+/// (título, régua, alarme assíncrono) é ignorada.
+const CHAVES_DE_LINHA: [&str; 17] = [
+    "ont-idx", "sw-ver-act", "vendor-id", "equip-id", "actual-num-slots", "num-tconts",
+    "num-prio-queues", "auto-sw-download-ver", "sernum", "yp-serial-no", "oper-spec-ver",
+    "act-txpower-ctrl", "cfgfile1-ver-act", "cfgfile2-ver-act", "actual-us-rate",
+    "template-name", "auto-prov-status",
+];
+
+/// `chave : valor`, até dois pares por linha. Valor vazio fica de fora.
+fn pares_do_detalhe(texto: &str) -> Vec<(&str, String)> {
+    let mut out = Vec::new();
+    for linha in texto.lines() {
+        let t: Vec<&str> = linha.split_whitespace().collect();
+        if t.get(1) != Some(&":") || !CHAVES_DE_LINHA.contains(&t[0]) {
+            continue;
+        }
+        let dois_pontos: Vec<usize> = (1..t.len()).filter(|&i| t[i] == ":").collect();
+        for (n, &i) in dois_pontos.iter().enumerate() {
+            // o valor vai até a chave do par seguinte (o token antes do próximo `:`)
+            let fim = dois_pontos.get(n + 1).map_or(t.len(), |&p| p - 1);
+            if i + 1 < fim {
+                out.push((t[i - 1], t[i + 1..fim].join(" ")));
+            }
+        }
+    }
+    out
+}
+
+/// `show equipment ont interface <aid> detail` → preenche a ficha daquele AID.
+pub fn parse_interface_detail(
+    texto: &str,
+    aid: &str,
+    ficha: &mut FichaOnu,
+) -> Result<(), ErroParse> {
+    let pares = pares_do_detalhe(texto);
+    if !pares.iter().any(|(k, v)| *k == "ont-idx" && v == aid) {
+        return Err(ErroParse(format!("saída sem `ont-idx : {aid}`")));
+    }
+    for (chave, valor) in pares {
+        let alvo = match chave {
+            "vendor-id" => &mut ficha.vendor_id,
+            "equip-id" => &mut ficha.equip_id,
+            "eqpt-ver-num" => &mut ficha.eqpt_ver_num,
+            "sw-ver-act" => &mut ficha.sw_ver_act,
+            "sw-ver-psv" => &mut ficha.sw_ver_psv,
+            "num-tconts" => &mut ficha.num_tconts,
+            "num-trf-sched" => &mut ficha.num_trf_sched,
+            "num-prio-queues" => &mut ficha.num_prio_queues,
+            "act-ont-type" => &mut ficha.act_ont_type,
+            "actual-us-rate" => &mut ficha.actual_us_rate,
+            "template-name" => &mut ficha.template_name,
+            "cfgfile1-ver-act" => &mut ficha.cfgfile1_ver_act,
+            "cfgfile1-ver-psv" => &mut ficha.cfgfile1_ver_psv,
+            "cfgfile2-ver-act" => &mut ficha.cfgfile2_ver_act,
+            "cfgfile2-ver-psv" => &mut ficha.cfgfile2_ver_psv,
+            "oper-spec-ver" => &mut ficha.oper_spec_ver,
+            "sn-bundle-status" => &mut ficha.sn_bundle_status,
+            "act-txpower-ctrl" => &mut ficha.act_txpower_ctrl,
+            "auto-prov-status" => &mut ficha.auto_prov_status,
+            _ => continue,
+        };
+        alvo.get_or_insert(valor);
+    }
+    Ok(())
+}
+
+/// Divide por espaço, mantendo `"texto com espaço"` como um token só (sem as aspas).
+fn tokens_com_aspas(linha: &str) -> Vec<String> {
+    let (mut out, mut atual, mut aspas, mut tem) = (Vec::new(), String::new(), false, false);
+    for c in linha.chars() {
+        match c {
+            '"' => {
+                aspas = !aspas;
+                tem = true;
+            }
+            c if c.is_whitespace() && !aspas => {
+                if tem {
+                    out.push(std::mem::take(&mut atual));
+                    tem = false;
+                }
+            }
+            c => {
+                atual.push(c);
+                tem = true;
+            }
+        }
+    }
+    if tem {
+        out.push(atual);
+    }
+    out
+}
+
+/// `info configure equipment ont interface <aid> flat` → preenche a ficha. A saída tem uma linha
+/// com os parâmetros e outra com o `admin-state`; `log-auth-pwd` (senha) não é coletado.
+pub fn parse_info_flat(texto: &str, aid: &str, ficha: &mut FichaOnu) -> Result<(), ErroParse> {
+    let prefixo = format!("configure equipment ont interface {aid} ");
+    let mut achou = false;
+    for linha in texto.lines() {
+        let Some(resto) = linha.trim().strip_prefix(&prefixo) else { continue };
+        achou = true;
+        let mut tokens = tokens_com_aspas(resto).into_iter();
+        while let Some(chave) = tokens.next() {
+            let alvo = match chave.as_str() {
+                // valor consumido para nunca ser lido como chave
+                "desc1" | "desc2" | "sernum" | "log-auth-pwd" => {
+                    tokens.next();
+                    continue;
+                }
+                "admin-state" => &mut ficha.admin_state,
+                "planned-us-rate" => &mut ficha.planned_us_rate,
+                "subslocid" => &mut ficha.subsloc_id,
+                "fec-up" => &mut ficha.fec_up,
+                "sw-ver-pland" => &mut ficha.sw_ver_pland,
+                "sw-dnload-version" => &mut ficha.sw_dnload_version,
+                "plnd-var" => &mut ficha.plnd_var,
+                "voip-allowed" => &mut ficha.voip_allowed,
+                _ => continue,
+            };
+            *alvo = tokens.next().filter(|v| !v.is_empty());
+        }
+    }
+    if !achou {
+        return Err(ErroParse(format!("saída sem a linha `configure … interface {aid}`")));
+    }
+    Ok(())
 }
 
 /// `show equipment slot` (tabela de slots/cards). Colunas separadas por espaço:
@@ -327,6 +458,79 @@ mod tests {
     const SLOTS: &str = include_str!("../fixtures/slots.txt");
     const BW: &str = include_str!("../fixtures/qos_bandwidth.txt");
     const SH: &str = include_str!("../fixtures/qos_shaper.txt");
+
+    const DETALHE: &str = include_str!("../fixtures/ont_interface_detail.txt");
+    const FLAT: &str = include_str!("../fixtures/ont_info_flat.txt");
+
+    fn v(s: &str) -> Option<String> {
+        Some(s.to_string())
+    }
+
+    #[test]
+    fn interface_detail_le_dois_pares_por_linha_e_valor_vazio_vira_none() {
+        let mut f = FichaOnu::default();
+        parse_interface_detail(DETALHE, "1/1/1/1/9", &mut f).unwrap();
+        assert_eq!(
+            f,
+            FichaOnu {
+                vendor_id: v("ALCL"),
+                equip_id: v("MODELO-HGU-0000"),
+                eqpt_ver_num: v("3TN00000BDAA01"),
+                sw_ver_act: v("3FE00000IJJJ31"),
+                sw_ver_psv: v("3FE00000IJJJ09"),
+                num_tconts: v("32"),
+                num_trf_sched: v("32"),
+                num_prio_queues: v("256"),
+                act_ont_type: v("hgu"),
+                actual_us_rate: v("1.25g"),
+                template_name: v("DEFAULT"),
+                cfgfile1_ver_act: v("CFGEXEMPLO1"),
+                cfgfile1_ver_psv: v("CFGEXEMPLO0"),
+                cfgfile2_ver_act: v("XMLEXEMPLO2"),
+                cfgfile2_ver_psv: None,
+                oper_spec_ver: v("unknown"),
+                sn_bundle_status: v("idle"),
+                act_txpower_ctrl: v("tx-rx"),
+                auto_prov_status: v("not-applicable"),
+                ..FichaOnu::default()
+            }
+        );
+    }
+
+    #[test]
+    fn info_flat_le_as_duas_linhas_e_ignora_alarme() {
+        let mut f = FichaOnu::default();
+        parse_info_flat(FLAT, "1/1/1/1/9", &mut f).unwrap();
+        assert_eq!(
+            f,
+            FichaOnu {
+                admin_state: v("up"),
+                planned_us_rate: v("nominal-line-rate"),
+                subsloc_id: v("WILDCARD"),
+                fec_up: v("disable"),
+                sw_ver_pland: v("disabled"),
+                sw_dnload_version: v("disabled"),
+                plnd_var: v("RTR"),
+                voip_allowed: v("iphost"),
+                ..FichaOnu::default()
+            }
+        );
+    }
+
+    #[test]
+    fn ficha_de_outro_aid_erro_do_ne_e_campo_ausente() {
+        let mut f = FichaOnu::default();
+        for aid in ["1/1/1/1/8", "1/1/1/1/90"] {
+            assert!(parse_interface_detail(DETALHE, aid, &mut f).is_err(), "{aid}");
+            assert!(parse_info_flat(FLAT, aid, &mut f).is_err(), "{aid}");
+        }
+        assert!(parse_interface_detail("Error : instance does not exist", "1/1/1/1/9", &mut f).is_err());
+        assert_eq!(f, FichaOnu::default(), "erro não escreve nada");
+        // só a linha do admin-state: o resto fica None
+        let so_admin = "configure equipment ont interface 1/1/1/1/9 admin-state down\n";
+        parse_info_flat(so_admin, "1/1/1/1/9", &mut f).unwrap();
+        assert_eq!(f, FichaOnu { admin_state: v("down"), ..FichaOnu::default() });
+    }
 
     #[test]
     fn le_as_onts_do_xml_da_pon() {
@@ -432,6 +636,8 @@ mod tests {
                 tod_sync: false,
                 last_restart_reason: Some("unspecified-other".into()),
                 down_reason: Some("dying-gasp".into()),
+                ficha: FichaOnu::default(),
+                aviso_ficha: None,
             }
         );
     }

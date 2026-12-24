@@ -1,0 +1,5 @@
+info configure equipment ont interface 1/1/1/1/9 flat
+configure equipment ont interface 1/1/1/1/9 sw-ver-pland disabled desc1 "cliente-0009" desc2 "cliente-0009" sernum ALCL:00000009 subslocid WILDCARD fec-up disable sw-dnload-version disabled plnd-var RTR voip-allowed iphost log-auth-pwd plain:****** planned-us-rate nominal-line-rate
+26/12/24 11:10:26 alarme assincrono de exemplo : admin-state down
+configure equipment ont interface 1/1/1/1/9 admin-state up
+#-------------------------------------------------------------------------------

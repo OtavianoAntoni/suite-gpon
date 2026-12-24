@@ -313,6 +313,21 @@ fn verifica_op16_set_onu_description(f: &Fixture) {
 
 // ---------- óptica e perfil pontual (Fase 2, offline) ----------
 
+/// A ficha gravada no perfil A chega pelo caminho canônico; ONT sem registro não ganha ficha.
+#[test]
+fn nokia_7360_entrega_a_ficha_da_onu_gravada() {
+    let f = carregar(ModeloNe::Nokia7360);
+    let cmd = CanonicalCmd::GetOnuOperationalData { onu: OnuId::novo("ont-1-1-1-1-9") };
+    let CanonicalResult::Operational(d) = bloquear(f.transporte.exec(cmd)).expect("ficha") else {
+        panic!("esperava Operational")
+    };
+    assert_eq!(d.ficha.equip_id.as_deref(), Some("MODELO-HGU-0000"));
+    assert_eq!(d.ficha.admin_state.as_deref(), Some("up"));
+    assert_eq!(d.ficha.cfgfile2_ver_psv, None);
+    let cmd = CanonicalCmd::GetOnuOperationalData { onu: OnuId::novo("ont-1-1-1-1-6") };
+    assert!(bloquear(f.transporte.exec(cmd)).is_err());
+}
+
 fn verifica_get_onu_optical(f: &Fixture) {
     let r = bloquear(f.transporte.exec(CanonicalCmd::GetOnuOptical { onu: onu_id(f) }));
     if f.modelo == ModeloNe::Nokia7360 {

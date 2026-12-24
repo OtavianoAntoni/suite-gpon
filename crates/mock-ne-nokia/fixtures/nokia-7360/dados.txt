@@ -41,7 +41,7 @@ optica|onu=ont-1-1-1-1-5|ont_idx=1/1/1/1/5|rx=-24.560|tx=2.344|temp=63.898|volt=
 # Dados operacionais medidos em 24/12 (`show equipment ont operational-data 1/1/1/1/9`).
 # `distancia` é o valor cru do NE (unidade não provada).
 #   operacional|onu=..|los=..|ack=..|gem=..|disabled=..|inactive=..|gasp=..|distancia=..|tod=..|restart=..|down=..
-operacional|onu=ont-1-1-1-1-9|los=no|ack=no|gem=no|disabled=no|inactive=no|gasp=no|distancia=1.8|tod=no|restart=unspecified-other|down=dying-gasp
+operacional|onu=ont-1-1-1-1-9|los=no|ack=no|gem=no|disabled=no|inactive=no|gasp=no|distancia=1.8|tod=no|restart=unspecified-other|down=dying-gasp|vendor_id=ALCL|equip_id=MODELO-HGU-0000|eqpt_ver_num=3TN00000BDAA01|sw_ver_act=3FE00000IJJJ31|sw_ver_psv=3FE00000IJJJ09|num_tconts=32|num_trf_sched=32|num_prio_queues=256|act_ont_type=hgu|actual_us_rate=1.25g|template_name=DEFAULT|cfgfile1_ver_act=CFGEXEMPLO1|cfgfile1_ver_psv=CFGEXEMPLO0|cfgfile2_ver_act=XMLEXEMPLO2|oper_spec_ver=unknown|sn_bundle_status=idle|act_txpower_ctrl=tx-rx|auto_prov_status=not-applicable|admin_state=up|planned_us_rate=nominal-line-rate|subsloc_id=WILDCARD|fec_up=disable|sw_ver_pland=disabled|sw_dnload_version=disabled|plnd_var=RTR|voip_allowed=iphost
 
 # Perfis de banda medidos no NE (up = bandwidth/DBA; down = shaper/line)
 perfil|nome=HSI_1M_UP|kind=bandwidth|versao=1

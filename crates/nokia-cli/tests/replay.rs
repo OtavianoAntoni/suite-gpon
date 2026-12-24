@@ -173,7 +173,15 @@ fn optica_e_dados_operacionais_de_uma_onu() {
     let cmd = CanonicalCmd::GetOnuOperationalData { onu: OnuId::novo("ont-1-1-1-1-9") };
     let CanonicalResult::Operational(d) = b.exec(cmd).unwrap() else { panic!("operacional") };
     assert_eq!(d.down_reason.as_deref(), Some("dying-gasp"));
-    assert_eq!(b.enviados(), ["show equipment ont operational-data 1/1/1/1/9"]);
+    assert_eq!((d.ficha.equip_id.as_deref(), d.aviso_ficha), (Some("MODELO-HGU-0000"), None));
+    assert_eq!(
+        b.enviados(),
+        [
+            "show equipment ont operational-data 1/1/1/1/9",
+            "show equipment ont interface 1/1/1/1/9 detail",
+            "info configure equipment ont interface 1/1/1/1/9 flat",
+        ]
+    );
 }
 
 #[test]

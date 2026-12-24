@@ -6,7 +6,9 @@
 //! - `ListProfiles { kind: Bandwidth | Line }` → `info configure qos profiles bandwidth|shaper flat`
 //! - `GetProfile` → o mesmo comando de `ListProfiles`, filtrado pelo nome exato
 //! - `GetOnuOptical { onu }` → `show equipment ont optics <rack>/<shelf>/<slot>/<pon>/<ont> xml`
-//! - `GetOnuOperationalData { onu }` → `show equipment ont operational-data <aid>` (24/12/2026)
+//! - `GetOnuOperationalData { onu }` → `show equipment ont operational-data <aid>` e, do mesmo AID,
+//!   `show equipment ont interface <aid> detail` + `info configure equipment ont interface <aid> flat`
+//!   (a ficha; 24/12/2026). Três comandos, um por vez.
 //! - `BuscarOnu` por **SN** → `show equipment ont index sn:<FABR:serial>` + a PON do AID achado
 //!
 //! O resto devolve `NaoSuportado` (não se inventa comando). Sem `pon` no `ListOnus` também: listar
@@ -19,7 +21,7 @@ use gpon_transport::cmd::{CanonicalCmd, CriterioBusca, OrdemOnu, PonRef, Segment
 use gpon_transport::error::TransportError;
 use gpon_transport::cmd::ProfileKind;
 use gpon_transport::result::{
-    CanonicalResult, Olt, Onu, OnuEstado, OpticaOnu, PonPort, Profile, Source, Tecnologia,
+    CanonicalResult, FichaOnu, Olt, Onu, OnuEstado, OpticaOnu, PonPort, Profile, Source, Tecnologia,
 };
 use gpon_transport::{BoxFuture, OltId, SourceId, Transport};
 
@@ -226,15 +228,16 @@ impl CliTransport {
                 let aid = format!("{rack}/{shelf}/{slot}/{pon}/{ont}");
                 let comando = format!("show equipment ont operational-data {aid}");
                 let texto = sessao.executar(&comando).map_err(|e| self.de_cli(e))?;
-                parse::parse_operational_data(&texto, &aid)
+                let mut dados = parse::parse_operational_data(&texto, &aid)
                     .map_err(|e| TransportError::RespostaInvalida {
                         esperado: "tabela do show equipment ont operational-data",
                         recebido: e.to_string(),
                     })?
-                    .map(CanonicalResult::Operational)
                     .ok_or_else(|| TransportError::FalhaDoNe {
                         mensagem: format!("o NE não devolveu dados operacionais para {onu}"),
-                    })
+                    })?;
+                (dados.ficha, dados.aviso_ficha) = ficha_da_onu(sessao, &aid);
+                Ok(CanonicalResult::Operational(dados))
             }
 
             // Só SN: alias/descrição não tem comando medido no NE (vive no AMS).
@@ -388,6 +391,32 @@ impl CliTransport {
             motivo_queda: None,
         }
     }
+}
+
+/// Ficha de **um** AID. Melhor esforço: o que falhar vira aviso, sem derrubar os dados operacionais.
+/// Falha de sessão encerra ali — não se manda outro comando a um NE que não respondeu (R1).
+fn ficha_da_onu(sessao: &mut dyn SessaoCli, aid: &str) -> (FichaOnu, Option<String>) {
+    type Parser = fn(&str, &str, &mut FichaOnu) -> Result<(), parse::ErroParse>;
+    let comandos: [(String, Parser); 2] = [
+        (format!("show equipment ont interface {aid} detail"), parse::parse_interface_detail),
+        (format!("info configure equipment ont interface {aid} flat"), parse::parse_info_flat),
+    ];
+    let mut ficha = FichaOnu::default();
+    let mut falhas = Vec::new();
+    for (comando, ler) in comandos {
+        match sessao.executar(&comando) {
+            Ok(texto) => {
+                if let Err(e) = ler(&texto, aid, &mut ficha) {
+                    falhas.push(format!("`{comando}`: {e}"));
+                }
+            }
+            Err(e) => {
+                falhas.push(format!("`{comando}`: {e}"));
+                break;
+            }
+        }
+    }
+    (ficha, (!falhas.is_empty()).then(|| falhas.join("; ")))
 }
 
 fn pon_tuple(p: PonRef) -> Option<(u8, u8, u8, u8)> {
@@ -789,17 +818,40 @@ mod tests {
     }
 
     #[test]
-    fn dados_operacionais_mandam_um_comando_e_malformado_nenhum() {
+    fn dados_operacionais_mandam_tres_comandos_do_mesmo_aid_e_malformado_nenhum() {
         let pedir = |id: &str| {
             rodar(
-                &[("show equipment ont operational-data", OPERACIONAL)],
+                &[
+                    ("show equipment ont operational-data", OPERACIONAL),
+                    ("show equipment ont interface", include_str!("../fixtures/ont_interface_detail.txt")),
+                    ("info configure equipment ont interface", include_str!("../fixtures/ont_info_flat.txt")),
+                ],
                 CanonicalCmd::GetOnuOperationalData { onu: OnuId::novo(id) },
             )
         };
         let (r, enviados) = pedir("ont-1-1-1-1-9");
-        assert_eq!(enviados, ["show equipment ont operational-data 1/1/1/1/9"]);
+        assert_eq!(
+            enviados,
+            [
+                "show equipment ont operational-data 1/1/1/1/9",
+                "show equipment ont interface 1/1/1/1/9 detail",
+                "info configure equipment ont interface 1/1/1/1/9 flat",
+            ]
+        );
         let CanonicalResult::Operational(d) = r.expect("operacional") else { panic!("tipo") };
         assert_eq!(d.down_reason.as_deref(), Some("dying-gasp"));
+        assert_eq!((d.ficha.equip_id.as_deref(), d.ficha.admin_state.as_deref()), (Some("MODELO-HGU-0000"), Some("up")));
+        assert_eq!(d.aviso_ficha, None);
+
+        // falha de sessão no 2º comando: o 3º não vai ao NE e o operacional continua valendo
+        let (r, enviados) = rodar(
+            &[("show equipment ont operational-data", OPERACIONAL)],
+            CanonicalCmd::GetOnuOperationalData { onu: OnuId::novo("ont-1-1-1-1-9") },
+        );
+        let CanonicalResult::Operational(d) = r.expect("operacional") else { panic!("tipo") };
+        assert_eq!(enviados.len(), 2);
+        assert_eq!(d.ficha, FichaOnu::default());
+        assert!(d.aviso_ficha.unwrap().contains("interface 1/1/1/1/9 detail"));
 
         for id in ["1/1/1/1/9", "ont-1-1-1-1", "ont-1-1-1-1-*"] {
             let (r, enviados) = pedir(id);
