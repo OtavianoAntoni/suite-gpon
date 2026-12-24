@@ -486,6 +486,9 @@ pub fn motivo_nao_suportado(operacao: &str) -> Option<&'static str> {
             "no NE 7360 só os perfis bandwidth e line têm comando medido"
         }
         "get_onu" | "list_alarms" => "vai pelo TL1 e esta fonte não tem sessão TL1",
+        "export_inventory" => {
+            "exportar o inventário inteiro exigiria varrer todas as PONs (R1) — o caminho previsto é o AMS"
+        }
         "get_onu_auth_mode" => {
             "em A o modo de autenticação é da PON (AUTHTYPE em RTRV-PON), não da ONT"
         }
