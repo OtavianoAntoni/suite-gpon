@@ -52,9 +52,20 @@ fn imprimir(ont: &OntAmsDto) {
     }
 }
 
-/// Acima disto (ou no teto de linhas) a leitura das ONTs não autoriza a do FDB.
-const FDB_SE_BYTES: usize = 4 << 20;
-const FDB_SE_MS: u128 = 10_000;
+/// Acima disto (ou no teto de linhas) a leitura das ONTs não autoriza a do FDB. O de bytes é o da
+/// sessão (8 MiB), que já derruba a leitura.
+const FDB_SE_MS: u128 = 30_000;
+
+/// `moid` para amostra: só os valores de `…Nr` ficam.
+fn sanear_moid(moid: &str) -> String {
+    moid.split('/')
+        .map(|p| match p.split_once('=') {
+            Some((k, _)) if !k.ends_with("Nr") => format!("{k}=X"),
+            _ => p.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
 
 /// Medição de `--listar-onts`: ONTs do NE e depois o FDB, na mesma sessão.
 fn listar_onts(app: &Aplicacao, ne: i64) -> Result<(), String> {
@@ -111,7 +122,7 @@ fn listar_onts(app: &Aplicacao, ne: i64) -> Result<(), String> {
                     "  amostra: {} | {} | serial {}",
                     x.moid.as_deref().unwrap_or("?"),
                     x.nome_amigavel.as_deref().unwrap_or("?"),
-                    x.serial.as_deref().unwrap_or("(não veio)")
+                    if x.serial.is_some() { "X" } else { "(não veio)" }
                 );
             }
         }
@@ -123,8 +134,8 @@ fn listar_onts(app: &Aplicacao, ne: i64) -> Result<(), String> {
     // O FDB só vai se as ONTs vieram rápidas e pequenas.
     match &onts {
         Err(e) => return Err(format!("FDB não consultado: as ONTs falharam ({e})")),
-        Ok(o) if o.no_teto || o.bytes > FDB_SE_BYTES || tempo > FDB_SE_MS => {
-            println!("FDB: não consultado (ONTs grandes ou lentas)");
+        Ok(o) if o.no_teto || tempo > FDB_SE_MS => {
+            println!("FDB: não consultado (ONTs no teto ou lentas)");
             return Ok(());
         }
         Ok(_) => {}
@@ -155,10 +166,19 @@ fn listar_onts(app: &Aplicacao, ne: i64) -> Result<(), String> {
                 distintas.len()
             );
             for m in f.itens.iter().take(3) {
+                let mascara = m.mac.as_deref().map(|mac| {
+                    mac.chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { 'x' } else { c })
+                        .collect::<String>()
+                });
+                let mut nome = m.nome_amigavel.clone().unwrap_or_else(|| "?".into());
+                if let (Some(mac), Some(mascara)) = (&m.mac, &mascara) {
+                    nome = nome.replace(mac.as_str(), mascara);
+                }
                 println!(
-                    "  amostra: {} | {}",
-                    m.moid.as_deref().unwrap_or("?"),
-                    m.nome_amigavel.as_deref().unwrap_or("?")
+                    "  amostra: {} | {nome} | MAC {}",
+                    m.moid.as_deref().map_or_else(|| "?".into(), sanear_moid),
+                    mascara.as_deref().unwrap_or("(não veio)")
                 );
             }
         }

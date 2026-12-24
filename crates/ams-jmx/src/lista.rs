@@ -25,7 +25,12 @@ use crate::grafo::Grafo;
 use crate::{protocolo, Resultado};
 
 /// Teto de linhas de uma leitura de NE. O de bytes é o da sessão (8 MiB por mensagem).
-pub const MAX_LINHAS_NE: u32 = 4096;
+///
+/// Medido ao vivo em 24/12/2026 (neId 81, `IGGR-01`): com 4096 bateu no teto (1.277.092 bytes,
+/// 1,95 s, `m_pagingInfo` dizendo que havia mais); com **16384** a OLT inteira veio numa consulta
+/// — **4328 ONTs, 1,35 MB, 1,66 s, `no_teto: false`** (112 PONs), e o FDB veio com 6559 linhas em
+/// 3,9 s (3,4 MB). O `m_pagingInfo` traz `m_limit` e um cursor (`m_pageInfo`), não um "há mais".
+pub const MAX_LINHAS_NE: u32 = 16384;
 /// MAC aprendido na porta do usuário.
 pub const ATRIBUTO_FDB_MAC: &str = "extendUserPortFdbUserAddress";
 
@@ -186,16 +191,29 @@ fn cabecalho(corpo: &[u8]) -> Resultado<Vec<(String, String)>> {
         "classe".to_owned(),
         g.nome_da_classe(raiz).unwrap_or("?").to_owned(),
     )];
-    if let Some(crate::grafo::Objeto::Instancia { classe, partes }) = g.obter(raiz) {
-        for (d, parte) in crate::grafo::hierarquia(classe).into_iter().zip(partes) {
-            for (campo, &v) in d.campos.iter().zip(&parte.campos) {
-                let valor = crate::moid::escalar(&g, v)
-                    .unwrap_or_else(|| crate::modelo::rotulo(&g, v));
-                saida.push((campo.nome.to_string(), valor));
+    for (nome, v) in campos_do_objeto(&g, raiz) {
+        saida.push((nome.clone(), crate::modelo::rotulo(&g, v)));
+        // Campo a campo: é o que diz se a paginação está marcando "há mais".
+        if nome == "m_pagingInfo" {
+            for (sub, v) in campos_do_objeto(&g, v) {
+                saida.push((format!("{nome}.{sub}"), crate::modelo::rotulo(&g, v)));
             }
         }
     }
     Ok(saida)
+}
+
+/// `(nome, valor)` dos campos de uma instância, da superclasse para a classe.
+fn campos_do_objeto(g: &Grafo, v: crate::grafo::Valor) -> Vec<(String, crate::grafo::Valor)> {
+    let Some(crate::grafo::Objeto::Instancia { classe, partes }) = g.obter(v) else {
+        return Vec::new();
+    };
+    crate::grafo::hierarquia(classe)
+        .into_iter()
+        .zip(partes)
+        .flat_map(|(d, parte)| d.campos.iter().zip(&parte.campos))
+        .map(|(campo, &v)| (campo.nome.to_string(), v))
+        .collect()
 }
 
 /// Decodifica e confere o que vale para as duas leituras. Zero linhas é **erro**: não prova que o
@@ -229,10 +247,22 @@ fn ler(corpo: &[u8], ne_id: i64, o_que: &str) -> Resultado<(Vec<Achado>, Vec<(St
     Ok((itens, cabecalho))
 }
 
+/// Encheu o teto pedido ou o `m_limit` que o AMS devolveu (caso ele corte abaixo do pedido). O
+/// cursor `m_pageInfo` não serve de sinal: não se sabe se vem vazio numa lista completa.
+fn encheu(linhas: usize, cabecalho: &[(String, String)]) -> bool {
+    let limite = cabecalho
+        .iter()
+        .find(|(n, _)| n == "m_pagingInfo.m_limit")
+        .and_then(|(_, v)| v.parse::<usize>().ok())
+        .filter(|&l| l > 0)
+        .unwrap_or(usize::MAX);
+    linhas >= limite.min(MAX_LINHAS_NE as usize)
+}
+
 /// Resposta → ONTs, ordenadas por posição (as sem posição no fim).
 pub fn onts(corpo: &[u8], ne_id: i64) -> Resultado<LeituraNe<OntDoNe>> {
     let (achados, cabecalho) = ler(corpo, ne_id, "ONT")?;
-    let no_teto = achados.len() >= MAX_LINHAS_NE as usize;
+    let no_teto = encheu(achados.len(), &cabecalho);
     let mut itens: Vec<OntDoNe> = achados
         .into_iter()
         .map(|a| {
@@ -264,7 +294,7 @@ pub fn onts(corpo: &[u8], ne_id: i64) -> Resultado<LeituraNe<OntDoNe>> {
 /// Resposta → linhas do FDB, na ordem do AMS.
 pub fn macs(corpo: &[u8], ne_id: i64) -> Resultado<LeituraNe<MacDoNe>> {
     let (achados, cabecalho) = ler(corpo, ne_id, "FDB")?;
-    let no_teto = achados.len() >= MAX_LINHAS_NE as usize;
+    let no_teto = encheu(achados.len(), &cabecalho);
     let itens = achados
         .into_iter()
         .map(|a| MacDoNe {
@@ -344,6 +374,16 @@ mod testes {
         ("portNr", "1"),
         ("ontNr", "2"),
     ];
+
+    #[test]
+    fn teto_vale_o_pedido_ou_o_limite_menor_que_o_ams_devolver() {
+        let limite = |l: &str| vec![("m_pagingInfo.m_limit".to_owned(), l.to_owned())];
+        let max = MAX_LINHAS_NE as usize;
+        assert!(!encheu(max - 1, &[]) && encheu(max, &[]));
+        assert!(encheu(4096, &limite("4096")), "o AMS cortou abaixo do pedido");
+        assert!(!encheu(4095, &limite("4096")));
+        assert!(!encheu(9000, &limite(&max.to_string())));
+    }
 
     #[test]
     fn lista_de_onts_com_posicao_moid_e_atributo_faltando() {
