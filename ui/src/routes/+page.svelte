@@ -47,6 +47,14 @@
 		type FiltroPon
 	} from '#lib/filtros';
 	import PainelAms from '#lib/PainelAms.svelte';
+	import DialogoServidorAms from '#lib/DialogoServidorAms.svelte';
+	import {
+		ams,
+		atualizarServidores,
+		oltsFiltradas,
+		selecionarServidor,
+		servidorAtivo
+	} from '#lib/ams.svelte';
 
 	let ponte: Ponte | null = null;
 	let demo = $state(false);
@@ -88,8 +96,22 @@
 	let formAut = $state({ sn: '', modo: 'sn', perfil: '' });
 	let mostrandoAutorizar = $state(false);
 
-	type Area = 'inventario' | 'ams' | 'alarmes' | 'perfis' | 'matriz' | 'auditoria';
+	type Area = 'inventario' | 'alarmes' | 'perfis' | 'matriz' | 'auditoria';
 	let area = $state<Area>('inventario');
+	/** O que o Inventário mostra: o servidor NM do topo ou o nó escolhido de uma fonte direta. */
+	let vista = $state<'ams' | 'fonte'>('fonte');
+	let dialogoServidor = $state<DialogoServidorAms>();
+	let servidorNm = $derived(servidorAtivo());
+
+	function mostrarServidor() {
+		area = 'inventario';
+		vista = 'ams';
+	}
+
+	function escolherServidor(id: string) {
+		mostrarServidor();
+		void selecionarServidor(id);
+	}
 	/** Para onde o Ctrl+Shift+C volta ao fechar a matriz. */
 	let areaAnterior: Area = 'inventario';
 	let carregando = $state(true);
@@ -323,6 +345,10 @@
 		ponte = p;
 		demo = ehDemo;
 		void abrirF1NaPrimeiraVez();
+		// Só o cadastro (arquivo local): o AMS é consultado quando o operador escolhe o servidor.
+		if (dentroDoTauri) {
+			atualizarServidores().catch((e) => registrar(`servidores NM: ${motivoDe(e)}`, 'erro'));
+		}
 		modulos = (await listarModulos()) ?? [];
 		operacoes = (await listarOperacoes()) ?? [];
 		const manif = await manifestoCapacidades();
@@ -465,6 +491,7 @@
 	function verOnu(o: Onu) {
 		onuSel = o;
 		area = 'inventario';
+		vista = 'fonte';
 	}
 
 	/**
@@ -663,6 +690,7 @@
 				tl1_senha: ''
 			};
 			mostrandoFonte = false;
+			vista = 'fonte';
 			fontes = await ponte.fontes();
 			registrar(`fonte ao vivo '${f.rotulo}' conectada (${f.protocolo})`);
 			await abrirFonte(f);
@@ -714,8 +742,8 @@
 			alternarMatriz();
 			return;
 		}
-		// Com o F1 aberto, o Esc é dele (o <dialog> fecha sozinho) e não limpa a busca.
-		if (e.key === 'Escape' && !dialogoF1?.open) {
+		// Com um <dialog> aberto (F1 ou servidor), o Esc é dele (fecha sozinho) e não limpa a busca.
+		if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
 			busca = null;
 			erroBusca = null;
 			termo = '';
@@ -778,6 +806,21 @@
 			{/each}
 		</div>
 
+		<div class="servidor-nm">
+			<select
+				aria-label="Servidor NM de consulta"
+				value={ams.sel ?? ''}
+				onchange={(e) => escolherServidor(e.currentTarget.value)}
+				disabled={!ams.servidores.length}
+			>
+				<option value="" disabled>{ams.servidores.length ? 'servidor NM…' : 'nenhum servidor'}</option>
+				{#each ams.servidores as s (s.id)}
+					<option value={s.id}>{s.rotulo} · {s.host}</option>
+				{/each}
+			</select>
+			<button onclick={() => dialogoServidor?.abrir()}>+ Servidor</button>
+		</div>
+
 		<button class="tema" onclick={alternarTema} aria-label="Alternar tema claro/escuro">
 			{tema() === 'claro' ? 'escuro' : 'claro'}
 		</button>
@@ -796,7 +839,6 @@
 		<aside class="lateral">
 			<nav class="areas" aria-label="Áreas">
 				<button class:ativo={area === 'inventario'} onclick={() => (area = 'inventario')}>Inventário</button>
-				<button class:ativo={area === 'ams'} onclick={() => (area = 'ams')} title="Servidor AMS (Nokia 5520)">AMS</button>
 				<button class:ativo={area === 'alarmes'} onclick={carregarAlarmes}>Alarmes</button>
 				<button class:ativo={area === 'perfis'} onclick={() => (area = 'perfis')}>Perfis</button>
 				<button class:ativo={area === 'matriz'} onclick={() => (area = 'matriz')} title="Ctrl+Shift+C">Matriz</button>
@@ -814,14 +856,52 @@
 				<span class="nav-rotulo">inventário</span>
 				{#if carregando}
 					<p class="vazio">carregando…</p>
-				{:else if !fontes.length}
+				{:else if !fontes.length && !servidorNm}
 					<p class="vazio">nenhuma fonte configurada</p>
+				{/if}
+
+				{#if servidorNm}
+					<ul class="arvore">
+						<li>
+							<button class="no n1" class:sel={vista === 'ams' && !ams.olt} onclick={mostrarServidor}>
+								<span class="seta">▾</span>
+								<span class="rotulo">{servidorNm.rotulo}</span>
+								<span class="meta">AMS{servidorNm.conectada ? '' : ' · sem sessão'}</span>
+							</button>
+							<ul>
+								{#each oltsFiltradas() as o (o.ne_id)}
+									<li>
+										<button
+											class="no n2"
+											class:sel={vista === 'ams' && ams.olt?.ne_id === o.ne_id}
+											onclick={() => {
+												ams.olt = o;
+												mostrarServidor();
+											}}
+										>
+											<span class="seta">·</span>
+											<span class="rotulo">{o.nome}</span>
+											<span class="meta">neId {o.ne_id}</span>
+										</button>
+									</li>
+								{/each}
+							</ul>
+						</li>
+					</ul>
 				{/if}
 
 				<ul class="arvore">
 					{#each fontes as f (f.id)}
 						<li>
-							<button class="no n1" class:sel={fonteSel?.id === f.id} onclick={() => abrirFonte(f)} aria-expanded={!!aberto[f.id]}>
+							<button
+								class="no n1"
+								class:sel={vista === 'fonte' && fonteSel?.id === f.id}
+								onclick={() => {
+									vista = 'fonte';
+									abrirFonte(f);
+								}}
+								aria-expanded={!!aberto[f.id]}
+							>
 								<span class="seta">{aberto[f.id] ? '▾' : '▸'}</span>
 								<span class="rotulo">{f.rotulo}</span>
 								<span class="meta"
@@ -881,7 +961,15 @@
 								<ul>
 									{#each oltas[f.id] ?? [] as o (o.id)}
 										<li>
-											<button class="no n2" class:sel={oltSel?.id === o.id} onclick={() => abrirOlt(o)} aria-expanded={!!aberto[o.id]}>
+											<button
+												class="no n2"
+												class:sel={vista === 'fonte' && oltSel?.id === o.id}
+												onclick={() => {
+													vista = 'fonte';
+													abrirOlt(o);
+												}}
+												aria-expanded={!!aberto[o.id]}
+											>
 												<span class="seta">{aberto[o.id] ? '▾' : '▸'}</span>
 												<span class="rotulo">{o.modelo}</span>
 												<span class="meta">{o.ip}</span>
@@ -905,7 +993,10 @@
 																								<button
 																									class="no n6"
 																									class:sel={ponSel?.rotulo === p.rotulo && ponSel?.olt === p.olt}
-																									onclick={() => abrirPon(p)}
+																									onclick={() => {
+																										vista = 'fonte';
+																										abrirPon(p);
+																									}}
 																								>
 																									<span class="seta">·</span>
 																									<span class="rotulo">PON {p.rotulo}</span>
@@ -991,9 +1082,6 @@
 						{/if}
 					</div>
 				{/if}
-				<div class="fonte-nova">
-					<button class="link" onclick={() => (area = 'ams')}>Servidor AMS (Nokia 5520)</button>
-				</div>
 			</div>
 		</aside>
 
@@ -1063,11 +1151,11 @@
 			{/if}
 
 			<!-- Fica montado (só escondido) para não perder OLT escolhida e resultado ao trocar de área. -->
-			<div hidden={area !== 'ams'}>
+			<div hidden={area !== 'inventario' || vista !== 'ams'}>
 				<PainelAms />
 			</div>
 
-			{#if area === 'inventario'}
+			{#if area === 'inventario' && vista === 'fonte'}
 				{#if oltSel && !ponSel && !onuSel}
 					<section class="detalhe">
 						<header class="cabecalho">
@@ -1346,7 +1434,11 @@
 						{@render dialogoEscrita()}
 					</section>
 				{:else}
-					<p class="vazio">selecione uma PON na árvore para ver as quedas agrupadas.</p>
+					<p class="vazio">
+						{fontes.length || carregando
+							? 'selecione uma PON na árvore para ver as quedas agrupadas.'
+							: 'escolha o servidor NM no topo ou cadastre em “+ Servidor”.'}
+					</p>
 				{/if}
 			{:else if area === 'alarmes'}
 				<header class="cabecalho">
@@ -1503,6 +1595,8 @@
 	</footer>
 </div>
 
+<DialogoServidorAms bind:this={dialogoServidor} aoCadastrar={escolherServidor} />
+
 <dialog
 	class="f1-painel"
 	bind:this={dialogoF1}
@@ -1656,6 +1750,15 @@
 		border-color: var(--cor-acento);
 	}
 
+	.servidor-nm {
+		display: flex;
+		gap: 4px;
+	}
+	.servidor-nm select {
+		max-width: 220px;
+	}
+	.servidor-nm select,
+	.servidor-nm button,
 	.tema {
 		height: 24px;
 		border: 1px solid var(--cor-borda);
