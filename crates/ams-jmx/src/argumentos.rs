@@ -52,6 +52,8 @@ const fn isam(servico: &'static str) -> TipoMo {
 impl TipoMo {
     pub const ONT: TipoMo = isam("ont");
     pub const NG2_ONT: TipoMo = isam("ng2Ont");
+    /// MAC corrente da VLAN de usuário GPON (FDB).
+    pub const GPON_FDB: TipoMo = isam("gponL2VlanPortVlanCurrentMac");
 
     /// Tipos que a sonda aceita. Os `…VlanPortAssoc` aparecem nos atributos SMA deste AMS e `vlan`
     /// na lista de MBeans de template; **nenhum foi buscado ao vivo** por `findObjectsByType`.

@@ -3,8 +3,11 @@
 //!
 //! ```text
 //! NOKIA_AMS_SENHA=... cargo run -q -p gpon-app --bin ams_smoke -- --host <ams> --usuario <conta> \
-//!     [--porta 9999] [--ne <neId>] [--sn <serial> | --alias <trecho>]
+//!     [--porta 9999] [--ne <neId>] [--sn <serial> | --alias <trecho> | --listar-onts]
 //! ```
+//!
+//! `--listar-onts --ne <id>`: as ONTs e o FDB daquele NE (um `queryData` cada, com teto). Imprime
+//! contagens e posições; alias e MAC só como "quantos vieram".
 //!
 //! R1: 1 login, 1 `getNeNamesCache`; com `--ne` e `--sn`/`--alias`, 1 (serial) ou 2 (alias)
 //! `queryData` presos àquele NE e 1 `queryByMObjectId` da primeira ONT achada. Sem `--ne` só lista
@@ -12,14 +15,16 @@
 //!
 //! A saída tem nomes de NE e dados de cliente: é evidência local, não vai para o repositório.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
+use std::time::Instant;
 
-use gpon_app::ams::{FonteAmsEntrada, OntAmsDto};
+use gpon_app::ams::{FonteAmsEntrada, OntAmsDto, OntDoNeDto};
 use gpon_app::ne::Aplicacao;
 use gpon_cofre::CofreEmMemoria;
 
 const USO: &str = "uso: NOKIA_AMS_SENHA=... ams_smoke --host <ams> --usuario <conta> \
-                   [--porta 9999] [--ne <neId>] [--sn <serial> | --alias <trecho>]";
+                   [--porta 9999] [--ne <neId>] [--sn <serial> | --alias <trecho> | --listar-onts]";
 
 fn arg(args: &[String], nome: &str) -> Option<String> {
     args.iter()
@@ -45,6 +50,120 @@ fn imprimir(ont: &OntAmsDto) {
     for (nome, valor) in &ont.outros {
         println!("    {nome}: {valor}");
     }
+}
+
+/// Acima disto (ou no teto de linhas) a leitura das ONTs não autoriza a do FDB.
+const FDB_SE_BYTES: usize = 4 << 20;
+const FDB_SE_MS: u128 = 10_000;
+
+/// Medição de `--listar-onts`: ONTs do NE e depois o FDB, na mesma sessão.
+fn listar_onts(app: &Aplicacao, ne: i64) -> Result<(), String> {
+    let inicio = Instant::now();
+    let onts = app.onts_do_ne_ams("smoke", ne);
+    let tempo = inicio.elapsed().as_millis();
+    match &onts {
+        Err(e) => println!("ONTs: ERRO em {tempo} ms: {e}"),
+        Ok(o) => {
+            println!(
+                "ONTs de {} (neId {ne}): {} | {} bytes | {tempo} ms | no teto: {}",
+                o.olt,
+                o.onts.len(),
+                o.bytes,
+                o.no_teto
+            );
+            println!("  resultado: {:?}", o.cabecalho);
+            let com = |f: fn(&OntDoNeDto) -> bool| o.onts.iter().filter(|x| f(x)).count();
+            println!(
+                "  com moid {} | posição {} | serial {} | alias1 {} | alias2 {} | locId {}",
+                com(|x| x.moid.is_some()),
+                com(|x| x.lt.is_some()),
+                com(|x| x.serial.is_some()),
+                com(|x| x.alias1.is_some()),
+                com(|x| x.alias2.is_some()),
+                com(|x| x.loc_id.is_some())
+            );
+            let mut pons = BTreeMap::new();
+            for x in &o.onts {
+                *pons.entry((x.lt, x.pon)).or_insert(0) += 1;
+            }
+            println!("  PONs: {}", pons.len());
+            for ((lt, pon), n) in &pons {
+                println!("    LT {lt:?} PON {pon:?}: {n}");
+            }
+            // Como o `moid` se relaciona com a posição do nome.
+            let campo = |m: &str, nome: &str| {
+                m.split('/')
+                    .find_map(|p| p.strip_prefix(nome)?.strip_prefix('='))
+                    .map(str::to_owned)
+            };
+            let mut slots = BTreeSet::new();
+            let mut portas = BTreeSet::new();
+            for x in &o.onts {
+                if let Some(m) = &x.moid {
+                    slots.insert((campo(m, "slotNr"), x.lt));
+                    portas.insert((campo(m, "portNr"), x.pon));
+                }
+            }
+            println!("  (slotNr, LT): {slots:?}");
+            println!("  (portNr, PON): {portas:?}");
+            for x in o.onts.iter().take(3) {
+                println!(
+                    "  amostra: {} | {} | serial {}",
+                    x.moid.as_deref().unwrap_or("?"),
+                    x.nome_amigavel.as_deref().unwrap_or("?"),
+                    x.serial.as_deref().unwrap_or("(não veio)")
+                );
+            }
+        }
+    }
+    // Sessão caída: a próxima leitura abriria outro login. Para aqui.
+    if !app.fontes_ams_de().iter().any(|f| f.conectada) {
+        return Err("a sessão caiu na leitura das ONTs; FDB não consultado".into());
+    }
+    // O FDB só vai se as ONTs vieram rápidas e pequenas.
+    match &onts {
+        Err(e) => return Err(format!("FDB não consultado: as ONTs falharam ({e})")),
+        Ok(o) if o.no_teto || o.bytes > FDB_SE_BYTES || tempo > FDB_SE_MS => {
+            println!("FDB: não consultado (ONTs grandes ou lentas)");
+            return Ok(());
+        }
+        Ok(_) => {}
+    }
+    let inicio = Instant::now();
+    let fdb = app.fdb_do_ne_ams("smoke", ne);
+    let tempo = inicio.elapsed().as_millis();
+    match &fdb {
+        Err(e) => println!("FDB: ERRO em {tempo} ms: {e}"),
+        Ok(f) => {
+            println!(
+                "FDB (neId {ne}): {} linha(s) | {} bytes | {tempo} ms | no teto: {}",
+                f.itens.len(),
+                f.bytes,
+                f.no_teto
+            );
+            println!("  resultado: {:?}", f.cabecalho);
+            let com_ont: Vec<_> = f.itens.iter().filter_map(|m| m.ont_moid()).collect();
+            let distintas: BTreeSet<_> = com_ont.iter().collect();
+            let casam = onts.as_ref().map_or(0, |o| {
+                let ids: BTreeSet<_> = o.onts.iter().filter_map(|x| x.moid.as_deref()).collect();
+                distintas.iter().filter(|m| ids.contains(**m)).count()
+            });
+            println!(
+                "  com MAC {} | com ontNr no moid {} | ONTs distintas {} | achadas na lista {casam}",
+                f.itens.iter().filter(|m| m.mac.is_some()).count(),
+                com_ont.len(),
+                distintas.len()
+            );
+            for m in f.itens.iter().take(3) {
+                println!(
+                    "  amostra: {} | {}",
+                    m.moid.as_deref().unwrap_or("?"),
+                    m.nome_amigavel.as_deref().unwrap_or("?")
+                );
+            }
+        }
+    }
+    onts.map(drop).and(fdb.map(drop))
 }
 
 fn main() -> ExitCode {
@@ -80,6 +199,13 @@ fn main() -> ExitCode {
     let resultado = (|| -> Result<(), String> {
         let olts = app.olts_ams_de("smoke")?;
         println!("listar_olts: {} NE(s)", olts.len());
+        if args.iter().any(|a| a == "--listar-onts") {
+            let ne = ne.ok_or("--listar-onts exige --ne <neId>")?;
+            let olt = olts.iter().find(|o| o.ne_id == ne);
+            let olt = olt.ok_or_else(|| format!("neId {ne} não está na lista"))?;
+            println!("getNeNamesCache: {ne} → {} ({})", olt.nome, olt.regiao);
+            return listar_onts(&app, ne);
+        }
         // `--sn` sem `--ne`: busca por serial em TODO o servidor (findCustomers sem neIds).
         if ne.is_none() {
             if let Some(sn) = arg(&args, "--sn") {

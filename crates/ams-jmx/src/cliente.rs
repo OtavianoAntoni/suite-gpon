@@ -3,8 +3,8 @@
 //! **R1 no desenho:** as únicas leituras públicas são a lista de NEs (uma resposta curta, medida),
 //! a busca de ONT **dentro de um NE** por serial ou alias (`queryData` com `m_neIds` de um item e
 //! teto de resultados), o serial exato no servidor (`findCustomers`), o NE de **um** agente
-//! (`findAgentParent`) e a leitura de **uma** ONT pelo id completo (`queryByMObjectId`). Não existe
-//! aqui chamada que liste as ONTs de um NE.
+//! (`findAgentParent`), a leitura de **uma** ONT pelo id completo (`queryByMObjectId`) e, para a
+//! árvore PON > ONU, as ONTs e o FDB de **um** NE ([`crate::lista`], uma consulta com teto).
 //!
 //! **Não medido ao vivo:** vários `invoke` no mesmo canal (é o que o cliente Java faz), o tempo de
 //! inatividade até o AMS derrubar a sessão e o formato da resposta de `queryByMObjectId`.
@@ -18,6 +18,7 @@ use native_tls::TlsStream;
 use crate::argumentos::TipoMo;
 use crate::busca::Operador;
 use crate::consulta::{self, Achado, Consulta, Pedir};
+use crate::lista::{self, LeituraNe, MacDoNe, OntDoNe};
 use crate::sessao::{self, Canal};
 use crate::{busca, jmx, ne, protocolo, tls, Erro, Resultado};
 
@@ -341,6 +342,23 @@ impl<S: Read + Write> Cliente<S> {
             }
         }
         Ok(achados)
+    }
+
+    /// Todas as ONTs (`service=ont`) do NE `ne_id`, numa consulta só, com teto. Zero linhas é erro.
+    pub fn listar_onts_do_ne(&mut self, ne_id: i64) -> Resultado<LeituraNe<OntDoNe>> {
+        let corpo = self.chamar(|c| {
+            lista::mensagem(TipoMo::ONT, ATRIBUTO_SERIAL, &ATRIBUTOS_ONT, ne_id, c)
+        })?;
+        lista::onts(&corpo, ne_id)
+    }
+
+    /// MACs aprendidos (FDB GPON) no NE `ne_id`, numa consulta só, com teto.
+    pub fn listar_fdb_do_ne(&mut self, ne_id: i64) -> Resultado<LeituraNe<MacDoNe>> {
+        let corpo = self.chamar(|c| {
+            let atributo = lista::ATRIBUTO_FDB_MAC;
+            lista::mensagem(TipoMo::GPON_FDB, atributo, &[], ne_id, c)
+        })?;
+        lista::macs(&corpo, ne_id)
     }
 
     /// Uma ONT pelo id completo (`/elementNr=…/…/ontNr=N`). Vai ao `basicIdmQueryService`: o

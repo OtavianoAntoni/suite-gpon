@@ -12,6 +12,7 @@ pub mod consulta;
 pub mod decodificar;
 pub mod grafo;
 pub mod jmx;
+pub mod lista;
 pub mod modelo;
 pub mod moid;
 pub mod ne;
