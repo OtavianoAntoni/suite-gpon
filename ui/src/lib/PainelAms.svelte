@@ -5,7 +5,7 @@
 	 * credenciais são o `DialogoServidorAms`. Nenhuma regra mora aqui: limites são do núcleo
 	 * (`gpon-app::ams`).
 	 */
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import {
 		ams,
 		atualizarEstado,
@@ -24,10 +24,13 @@
 	} from '#lib/ipc';
 
 	let {
+		origem,
 		aoCredenciais,
 		aoEditar,
 		aoRemover
 	}: {
+		/** Selo "via {módulo}" da tela (SPEC §3.4) — o mesmo das demais telas de resultado. */
+		origem: Snippet<[string | undefined, string?]>;
 		aoCredenciais: (servidor: FonteAms) => void;
 		aoEditar: (servidor: FonteAms) => void;
 		aoRemover: (id: string) => void;
@@ -154,9 +157,10 @@
 </script>
 
 {#if servidor}
-	<section class="ams">
+	<section class="ams" data-resultado="servidor AMS">
 		<header>
 			<h1>{servidor.rotulo}</h1>
+			{@render origem('A')}
 			<span class="meta">servidor AMS (Nokia 5520) · os dados vêm do inventário do AMS, não do NE</span>
 		</header>
 

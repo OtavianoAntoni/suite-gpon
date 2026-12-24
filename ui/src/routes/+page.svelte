@@ -54,6 +54,8 @@
 	import { avisoResolvido, servidorDoAviso } from '#lib/avisos';
 	import PainelAms from '#lib/PainelAms.svelte';
 	import DialogoServidorAms from '#lib/DialogoServidorAms.svelte';
+	import Paleta from '#lib/Paleta.svelte';
+	import type { Contexto, Destino } from '#lib/paleta';
 	import {
 		ams,
 		atualizarServidores,
@@ -350,7 +352,58 @@
 		const op = operacoes.find((o) => o.id === operacao);
 		const outros = op ? outrosModulos(op, atual) : [];
 		if (!outros.length) return `${operacao}: nenhum módulo tem evidência desta operação`;
-		return `esse caminho existe em ${outros.map(nomeModulo).join(', ')}; abrir com Ctrl+K → ${operacao} (a paleta Ctrl+K ainda não existe nesta versão)`;
+		return `esse caminho existe em ${outros.map(nomeModulo).join(', ')}; abrir com Ctrl+K → ${operacao}`;
+	}
+
+	// ---------- paleta Ctrl+K ----------
+	let paleta = $state<Paleta>();
+
+	function contextoDaPaleta(id: string): Contexto {
+		const op = operacoes.find((o) => o.id === id);
+		const modulo = fonteSel?.modulo as Modulo | undefined;
+		let moduloNaoServe: string | undefined;
+		if (op && modulo && !serve(op.evidencias[modulo])) {
+			const outros = outrosModulos(op, modulo);
+			moduloNaoServe = outros.length
+				? `o módulo ${modulo} não serve esta operação; há evidência em ${outros.map(nomeModulo).join(', ')}`
+				: 'nenhum módulo tem evidência desta operação';
+		}
+		return {
+			temFonte: !!fonteSel,
+			// `abrirPon` troca a OLT sem reler o detalhe: detalhe de outra OLT não conta.
+			temOlt: !!oltSel && oltDetalhe?.id === oltSel.id,
+			temPon: !!ponSel,
+			temOnu: !!onuSel,
+			temServidorAms: !!servidorNm,
+			aoVivo,
+			moduloNaoServe
+		};
+	}
+
+	/** Só navega e põe o foco. Nada é clicado: comando no NE continua sendo gesto do operador. */
+	async function irPara(id: string, destino: Extract<Destino, { ok: true }>) {
+		const { tela } = destino;
+		if (tela === 'ams') mostrarServidor();
+		else if (tela === 'alarmes') void carregarAlarmes();
+		else if (tela === 'perfis') area = 'perfis';
+		else if (tela !== 'busca' && tela !== 'servidor') {
+			area = 'inventario';
+			vista = 'fonte';
+			if (tela === 'fonte' && fonteSel) await abrirFonte(fonteSel);
+			if (tela === 'olt') {
+				ponSel = null;
+				onuSel = null;
+				if (fonteSel && oltSel) aberto[chaveOlt(fonteSel.id, oltSel.id)] = true;
+			}
+			if (tela === 'pon') {
+				onuSel = null;
+				if (id === 'authorize_onu') mostrandoAutorizar = true;
+			}
+		}
+		if (tela === 'busca') criterio = 'sn';
+		if (!destino.foco) return;
+		await tick();
+		document.querySelector<HTMLElement>(`[data-op="${id}"]`)?.focus();
 	}
 
 	const ehExperimental = (op: Operacao) =>
@@ -960,8 +1013,18 @@
 	}
 
 	function atalhos(e: KeyboardEvent) {
+		// `!altKey`: AltGr chega como Ctrl+Alt.
+		if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+			e.preventDefault();
+			if (e.repeat) return;
+			dialogoF1?.close();
+			// Com o formulário de servidor aberto, não empilha por cima.
+			if (!document.querySelector('dialog[open]:not(.paleta, .f1-painel)')) paleta?.alternar();
+			return;
+		}
 		if (e.key === 'F1') {
 			e.preventDefault();
+			paleta?.fechar();
 			abrirF1();
 			return;
 		}
@@ -969,6 +1032,7 @@
 			e.preventDefault();
 			if (e.repeat) return;
 			dialogoF1?.close();
+			paleta?.fechar();
 			alternarMatriz();
 			return;
 		}
@@ -1014,6 +1078,7 @@
 			<label class="oculto" for="find-termo">Valor</label>
 			<input
 				id="find-termo"
+				data-op="find_onu_by_sn"
 				bind:value={termo}
 				placeholder={dicaBusca}
 				autocomplete="off"
@@ -1038,7 +1103,7 @@
 			{/each}
 		</div>
 
-		<div class="servidor-nm">
+		<div class="servidor-nm" data-sem-modulo="cadastro local de servidores">
 			<select
 				aria-label="Servidor NM de consulta"
 				value={ams.sel ?? ''}
@@ -1050,9 +1115,10 @@
 					<option value={s.id}>{s.rotulo} · {s.host}</option>
 				{/each}
 			</select>
-			<button onclick={() => dialogoServidor?.abrir()}>+ Servidor</button>
+			<button data-op="set_source_credentials" onclick={() => dialogoServidor?.abrir()}>+ Servidor</button>
 		</div>
 
+		<button class="tema" onclick={() => paleta?.alternar()} title="paleta de comandos">Ctrl+K</button>
 		<button class="tema" onclick={alternarTema} aria-label="Alternar tema claro/escuro">
 			{tema() === 'claro' ? 'escuro' : 'claro'}
 		</button>
@@ -1062,7 +1128,7 @@
 		<div class="erro" role="alert">núcleo indisponível: {erro}</div>
 	{/if}
 	{#if avisos.length}
-		<div class="erro" role="status">
+		<div class="erro" role="status" data-sem-modulo="avisos de partida do próprio app">
 			{#each avisos as a (a)}
 				{@const alvo = servidorDoAviso(a, ams.servidores)}
 				<div>
@@ -1102,12 +1168,13 @@
 
 				{#if servidorNm}
 					<ul class="arvore">
-						<li>
+						<li data-resultado="árvore do servidor AMS">
 							<button class="no n1" class:sel={vista === 'ams' && !ams.olt} onclick={mostrarServidor}>
 								<span class="seta">▾</span>
 								<span class="rotulo">{servidorNm.rotulo}</span>
 								<span class="meta">AMS{servidorNm.conectada ? '' : ' · sem sessão'}</span>
 							</button>
+							<div class="acoes-fonte">{@render origem('A')}</div>
 							<ul>
 								{#each oltsFiltradas() as o (o.ne_id)}
 									<li>
@@ -1130,9 +1197,9 @@
 					</ul>
 				{/if}
 
-				<ul class="arvore">
+				<ul class="arvore" data-sem-modulo="cadastro local de fontes (cada fonte abre a sua região)">
 					{#each fontes as f (f.id)}
-						<li>
+						<li data-resultado="árvore da fonte">
 							<button
 								class="no n1"
 								class:sel={vista === 'fonte' && fonteSel?.id === f.id}
@@ -1157,11 +1224,22 @@
 									title={f.motivo ?? 'sessão não aberta'}>reconectar</button
 								>
 							{/if}
+							<div class="acoes-fonte">{@render origem(f.modulo)}</div>
 							<div class="acoes-fonte">
-								<button class="link" onclick={() => testarConexao(f.id)} disabled={conexoes[f.id]?.testando}>
+								<button
+									class="link"
+									data-op={fonteSel?.id === f.id ? 'test_connectivity' : undefined}
+									onclick={() => testarConexao(f.id)}
+									disabled={conexoes[f.id]?.testando}
+								>
 									{conexoes[f.id]?.testando ? 'testando…' : 'testar conexão'}
 								</button>
-								<button class="link" onclick={() => exportarInventario(f.id)} disabled={exportacoes[f.id]?.exportando}>
+								<button
+									class="link"
+									data-op={fonteSel?.id === f.id ? 'export_inventory' : undefined}
+									onclick={() => exportarInventario(f.id)}
+									disabled={exportacoes[f.id]?.exportando}
+								>
 									{exportacoes[f.id]?.exportando ? 'exportando…' : 'exportar inventário'}
 								</button>
 								{#if f.ao_vivo}
@@ -1415,7 +1493,7 @@
 			{/snippet}
 
 			{#if busca || erroBusca}
-				<section class="busca-caixa">
+				<section class="busca-caixa" data-resultado="busca">
 					<header class="linha">
 						<strong>busca por {criterio}</strong>
 						{@render origem(busca?.modulo, busca?.criterio === 'sn' ? 'find_onu_by_sn' : undefined)}
@@ -1448,6 +1526,7 @@
 			<!-- Fica montado (só escondido) para não perder OLT escolhida e resultado ao trocar de área. -->
 			<div hidden={area !== 'inventario' || vista !== 'ams'}>
 				<PainelAms
+					{origem}
 					aoCredenciais={(s) => dialogoServidor?.abrir(s)}
 					aoEditar={(s) => dialogoServidor?.abrir(s, true)}
 					aoRemover={servidorRemovido}
@@ -1456,9 +1535,9 @@
 
 			{#if area === 'inventario' && vista === 'fonte'}
 				{#if oltSel && !ponSel && !onuSel}
-					<section class="detalhe">
+					<section class="detalhe" data-resultado="olt">
 						<header class="cabecalho">
-							<h1>{oltSel.modelo} · {oltSel.id}</h1>
+							<h1 data-op="get_olt_info" tabindex="-1">{oltSel.modelo} · {oltSel.id}</h1>
 							{@render origem(fonteSel?.modulo, 'get_olt_info')}
 						</header>
 						{#if oltDetalhe}
@@ -1498,8 +1577,10 @@
 						<p class="nota">clique numa PON, na árvore à esquerda, para listar as ONUs.</p>
 					</section>
 				{:else if ponSel && !onuSel}
+					<section data-resultado="pon">
 					<header class="cabecalho">
-						<h1>PON {ponSel.rotulo} · {oltSel?.modelo ?? ponSel.olt}</h1>
+						<h1 data-op="list_onus" tabindex="-1">PON {ponSel.rotulo} · {oltSel?.modelo ?? ponSel.olt}</h1>
+						{@render origem(fonteSel?.modulo, 'list_onus')}
 						{#if !aoVivo}
 							<span class="meta">
 								{ponSel.tecnologia} · {ponSel.admin_up ? 'admin up' : 'admin down'}{ponSel.split_ratio
@@ -1535,7 +1616,12 @@
 								<span class="meta">authorize_onu · nada é enviado antes da prévia e da confirmação</span>
 							</header>
 							<div class="linha">
-								<input bind:value={formAut.sn} placeholder="SN (ex.: 48575443A1B2C3D1)" class="mono" />
+								<input
+									bind:value={formAut.sn}
+									data-op="authorize_onu"
+									placeholder="SN (ex.: 48575443A1B2C3D1)"
+									class="mono"
+								/>
 								<label>
 									modo
 									<select bind:value={formAut.modo}>
@@ -1671,10 +1757,11 @@
 							</tbody>
 						</table>
 					{/if}
+					</section>
 				{:else if onuSel}
-					<section class="detalhe">
+					<section class="detalhe" data-resultado="onu">
 						<header class="cabecalho">
-							<h1>{onuSel.nome || onuSel.sn}</h1>
+							<h1 data-op="get_onu" tabindex="-1">{onuSel.nome || onuSel.sn}</h1>
 							{@render origem(fonteSel?.modulo, 'get_onu')}
 							<button class="link" onclick={() => (onuSel = null)}>← voltar para a PON</button>
 						</header>
@@ -1701,7 +1788,7 @@
 							</div>
 							<div>
 								<dt>modo de autenticação</dt>
-								<dd>
+								<dd data-op="get_onu_auth_mode" tabindex="-1">
 									{#if modoAutenticacao?.chave !== chaveAuth}
 										<button class="link sem-margem" onclick={consultarModoAuth}>consultar</button>
 									{:else if modoAutenticacao.lendo}
@@ -1750,7 +1837,7 @@
 							<button class="link" onclick={lerOperacional}>tentar de novo</button>
 						{/if}
 
-						<h2 class="secao">Óptica</h2>
+						<h2 class="secao" data-op="get_onu_optical" tabindex="-1">Óptica</h2>
 						{@render origem(fonteSel?.modulo, 'get_onu_optical')}
 						{#if optica?.chave !== chaveAuth}
 							<button class="link" onclick={lerOptica}>ler óptica</button>
@@ -1776,9 +1863,12 @@
 							<p class="nota">leitura ao vivo — escrita desligada nesta versão.</p>
 						{:else}
 						<div class="acoes">
-							<button onclick={() => pedirPrevia('reset')}>reiniciar ONU</button>
-							<button class="perigo" onclick={pedirPreviaDesautorizacao}>desautorizar ONU</button>
+							<button data-op="reset_onu" onclick={() => pedirPrevia('reset')}>reiniciar ONU</button>
+							<button data-op="deauthorize_onu" class="perigo" onclick={pedirPreviaDesautorizacao}
+								>desautorizar ONU</button
+							>
 							<button
+								data-op="set_onu_description"
 								onclick={() => {
 									editandoDesc = !editandoDesc;
 									novoTexto = onuSel?.descricao ?? '';
@@ -1803,6 +1893,7 @@
 					</p>
 				{/if}
 			{:else if area === 'alarmes'}
+				<section data-resultado="alarmes">
 				<header class="cabecalho">
 					<h1>Alarmes</h1>
 					{@render origem(alarmesModulo, 'list_alarms')}
@@ -1824,7 +1915,9 @@
 						</tbody>
 					</table>
 				{/if}
+				</section>
 			{:else if area === 'auditoria'}
+				<section data-sem-modulo="registro local das escritas desta sessão">
 				<header class="cabecalho">
 					<h1>Auditoria</h1>
 					<span class="meta">{auditoria.length} registro(s) nesta sessão</span>
@@ -1848,7 +1941,9 @@
 						</tbody>
 					</table>
 				{/if}
+				</section>
 			{:else if area === 'matriz'}
+				<section data-sem-modulo="manifesto de capacidades, não é dado lido de módulo">
 				<header class="cabecalho">
 					<h1>Matriz de capacidades</h1>
 					<span class="meta">{opsDisponiveis.length} de {operacoes.length} operações canônicas · Ctrl+Shift+C</span>
@@ -1897,7 +1992,9 @@
 						</p>
 					{/if}
 				{/if}
+				</section>
 			{:else if area === 'perfis'}
+				<section data-resultado="perfis">
 				<header class="cabecalho">
 					<h1>Perfis{fonteSel ? ` · ${fonteSel.rotulo}` : ''}</h1>
 					{@render origem(fonteSel?.modulo, 'list_profiles')}
@@ -1908,7 +2005,7 @@
 								{#each tiposDePerfil(fonteSel?.modulo) as t (t)}<option value={t}>{t}</option>{/each}
 							</select>
 						</label>
-						<button onclick={listarPerfis} disabled={!fonteSel || (perfis?.chave === chavePerfis && perfis.lendo)}>
+						<button data-op="list_profiles" onclick={listarPerfis} disabled={!fonteSel || (perfis?.chave === chavePerfis && perfis.lendo)}>
 							listar perfis
 						</button>
 					</div>
@@ -1957,11 +2054,12 @@
 						</section>
 					{/if}
 				{/if}
+				</section>
 			{/if}
 		</main>
 	</div>
 
-	<footer class="tarefas" class:fechado={!painelAberto}>
+	<footer class="tarefas" class:fechado={!painelAberto} data-sem-modulo="log de eventos desta sessão">
 		<header class="linha">
 			<strong>tarefas</strong>
 			<span class="meta">{tarefas.length} evento(s)</span>
@@ -1982,7 +2080,17 @@
 
 <DialogoServidorAms bind:this={dialogoServidor} aoCadastrar={escolherServidor} />
 
+<Paleta
+	bind:this={paleta}
+	{operacoes}
+	{manifesto}
+	conectados={modulosConectados}
+	contexto={contextoDaPaleta}
+	aoIr={irPara}
+/>
+
 <dialog
+	data-sem-modulo="ajuda: lista de operações, não dado lido de módulo"
 	class="f1-painel"
 	bind:this={dialogoF1}
 	aria-labelledby="f1-titulo"

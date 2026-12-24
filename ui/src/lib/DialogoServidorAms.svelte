@@ -82,7 +82,7 @@
 	{:else}
 		<form onsubmit={(e) => (e.preventDefault(), cadastrar())}>
 			{#if alvo && !editando}
-				<dl>
+				<dl data-sem-modulo="cadastro local do servidor">
 					<dt>nome</dt>
 					<dd>{alvo.rotulo}</dd>
 					<dt>IP / host</dt>
