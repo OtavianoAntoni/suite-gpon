@@ -6,32 +6,32 @@ Não é decisão tomada nem escopo fechado: é fila. Quando virar entrega, sai d
 
 ---
 
-## 2026-12-24 — OLTs que só se acessa pelo bastion (rede sem AMS) também no app
+## 2026-12-24 — OLTs que só se acessa pelo bastion (segunda rede tem AMS próprio)
 
 **Pedido (dono, 24/12/2026):** *"Algumas OLT eu acesso diretamente pelo bastion; vê se elas têm um
 servidor de gerência tipo o do AMS. Ou sugere um workaround pra elas também serem listadas e
 aparecerem no SuiteGPON."*
 
-**Apurei (read-only, 24/12/2026; evidência local fora do repo):** essas OLTs **não** estão no AMS
-cadastrado (o inventário do servidor tem 57 NEs, todos em faixas da outra rede) e não há host de
-gerência apontando para elas no inventário dos bastions nem no cofre. São alcançáveis por telnet
-23 (CLI) e 1023 (TL1), mas **só pelo bastion**. O app hoje não chega nelas: a fonte ao vivo conecta
-em `host:23` e `host:1023` (**portas fixas**, sem bastion/túnel — `crates/app/src/ao_vivo.rs`).
+**Apurei (read-only, 24/12/2026; evidência local fora do repo):** a segunda rede **tem** o seu
+próprio Nokia **5520 AMS**, em outro endereço (não é o AMS já cadastrado): a OLT medida aponta os
+traps SNMP para ele (`show trap manager` no CLI), e o servidor responde com a assinatura de portas do
+5520 (8443/8080/4447/9999 abertas, 443/80 fechadas) e certificado `CN=5520 AMS, O=Nokia`. Esse AMS
+**só é alcançável pelo bastion** (da estação: timeout) e **não há logon dele no cofre**. As OLTs
+Nokia dessa rede são 112 no inventário do bastion UNO (`/etc/hosts` com nome, IP, município,
+fabricante e rede). Login CLI (`suporte`) e TL1 (1023) direto no NE funcionam.
 
-**Workaround proposto (aguarda escolha do dono):**
+**Caminho recomendado (aguarda logon do dono):** cadastrar esse AMS como **fonte AMS** — o canal já
+existe no app (JMX 9999) e lista *todos* os NEs do servidor, como faz com os 57 do AMS atual; o
+campo de porta já é configurável, então basta um túnel pelo bastion (`127.0.0.1:9999 → AMS:9999`)
+entregue como launcher de duplo-clique.
 
-- **A (imediato):** túnel SSH pelo bastion mapeando `127.0.0.1:23` e `127.0.0.1:1023` para a OLT e
-  cadastro ao vivo em `127.0.0.1`. Só uma OLT por vez (portas fixas).
-- **B (recomendado):** **fonte bastion** — cadastro do bastion uma vez (endereço, porta, usuário,
-  senha no cofre); a **lista de OLTs sai do inventário do próprio bastion** (`/etc/hosts` estruturado
-  de lá: nome, IP, município, fabricante, rede); ao abrir a OLT o app abre `direct-tcpip` e usa CLI/TL1
-  como hoje. Mais dois campos de porta (CLI/TL1) no cadastro ao vivo. É o equivalente ao canal AMS
-  para rede sem AMS.
+**Alternativa (sem logon no AMS, mais obra):** **fonte bastion** — cadastro do bastion uma vez
+(endereço, porta, usuário, senha no cofre); lista de OLTs tirada do inventário do próprio bastion;
+`direct-tcpip` por OLT com CLI 23 / TL1 1023; mais dois campos de porta no cadastro ao vivo.
 
-**Aberto:** (1) 1 login CLI de leitura em 1 dessas OLTs para ver se ela aponta para algum supervisor
-(`show trap ?`, `show system security`, `show system syslog`) — exige autorização do dono (R2);
-(2) credencial CLI dessas OLTs: a conta autenticou em 12/11 e a senha do cofre foi recusada em 23/12
-(1 tentativa); (3) cada login CLI gera alarme major na própria OLT.
+**Aberto:** (1) logon/usuário de leitura no AMS da segunda rede; (2) medido em 1 OLT só — as outras
+111 presumem-se iguais (conferir exigiria login por OLT, R1); (3) versão/licenças desse AMS não
+medidas; (4) cada login CLI gera alarme major na própria OLT.
 
 ---
 
