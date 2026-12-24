@@ -4,6 +4,8 @@
 //! - `ListOnus { pon }` → `show equipment ont status pon 1/1/<slot>/<pon> xml`
 //! - `GetOltInfo` → `show equipment slot`
 //! - `ListProfiles { kind: Bandwidth | Line }` → `info configure qos profiles bandwidth|shaper flat`
+//! - `GetProfile` → o mesmo comando de `ListProfiles`, filtrado pelo nome exato
+//! - `GetOnuOptical { onu }` → `show equipment ont optics <rack>/<shelf>/<slot>/<pon>/<ont> xml`
 //!
 //! O resto devolve `NaoSuportado` (não se inventa comando). Sem `pon` no `ListOnus` também: listar
 //! o OLT inteiro exigiria varrer PONs, o que a R1 recusa.
@@ -14,7 +16,9 @@ use gpon_domain::ops::Module;
 use gpon_transport::cmd::{CanonicalCmd, OrdemOnu, PonRef, SegmentoOnu};
 use gpon_transport::error::TransportError;
 use gpon_transport::cmd::ProfileKind;
-use gpon_transport::result::{CanonicalResult, Olt, Onu, OnuEstado, PonPort, Profile, Source, Tecnologia};
+use gpon_transport::result::{
+    CanonicalResult, Olt, Onu, OnuEstado, OpticaOnu, PonPort, Profile, Source, Tecnologia,
+};
 use gpon_transport::{BoxFuture, OltId, SourceId, Transport};
 
 /// Quantas portas PON cada placa `fglt-b` expõe, por rack/subrack.
@@ -185,30 +189,76 @@ impl CliTransport {
             }
 
             CanonicalCmd::ListProfiles { kind, .. } => {
-                let comando = match kind {
-                    ProfileKind::Bandwidth => "info configure qos profiles bandwidth flat".to_string(),
-                    ProfileKind::Line => "info configure qos profiles shaper flat".to_string(),
-                    _ => return Err(self.erro("list_profiles")),
-                };
+                Ok(CanonicalResult::Profiles(self.perfis(sessao, *kind, cmd.id())?))
+            }
+
+            CanonicalCmd::GetProfile { kind, nome, .. } => self
+                .perfis(sessao, *kind, cmd.id())?
+                .into_iter()
+                .find(|p| p.kind == *kind && p.nome == *nome)
+                .map(CanonicalResult::Profile)
+                .ok_or_else(|| TransportError::NaoEncontrado {
+                    o_que: format!("perfil {}", kind.as_str()),
+                    chave: nome.clone(),
+                }),
+
+            CanonicalCmd::GetOnuOptical { onu } => {
+                // O id é validado ANTES de qualquer envio: o comando só leva números.
+                let [rack, shelf, slot, pon, ont] = indices_da_onu(onu)?;
+                let comando =
+                    format!("show equipment ont optics {rack}/{shelf}/{slot}/{pon}/{ont} xml");
                 let texto = sessao.executar(&comando).map_err(|e| self.de_cli(e))?;
-                let perfis: Vec<Profile> = parse::parse_profiles(&texto)
-                    .into_iter()
-                    .map(|(nome, kind, taxa)| Profile {
-                        nome,
-                        kind,
-                        versao: taxa.map(|t| t.to_string()).unwrap_or_default(),
-                    })
-                    .collect();
-                Ok(CanonicalResult::Profiles(perfis))
+                let o = parse::parse_optics_xml(&texto)
+                    .map_err(|e| TransportError::RespostaInvalida {
+                        esperado: "xml do show equipment ont optics",
+                        recebido: e.to_string(),
+                    })?
+                    .ok_or_else(|| TransportError::FalhaDoNe {
+                        mensagem: format!(
+                            "o NE não devolveu óptica para {onu} (XML sem instance — típico de ONT offline)"
+                        ),
+                    })?;
+                Ok(CanonicalResult::Optical(OpticaOnu {
+                    ont_idx: o.ont_idx,
+                    rx_dbm: o.rx_dbm,
+                    tx_dbm: o.tx_dbm,
+                    temperatura_c: o.temperatura_c,
+                    tensao_v: o.tensao_v,
+                    laser_bias: o.laser_bias,
+                    olt_rx_dbm: o.olt_rx_dbm,
+                }))
             }
 
             CanonicalCmd::ExportInventory { .. } => {
                 // Export não tem comando único: exige PON. Até lá o contrato devolve o que o NE dá.
                 Err(self.erro("export_inventory"))
             }
-            CanonicalCmd::BuscarOnu { .. } => Err(self.erro("find_onu_by_sn")),
-            _ => Err(self.erro("operacao")),
+            // O id canônico vai no erro: é o que permite à tela dizer o motivo da recusa.
+            _ => Err(self.erro(cmd.id())),
         }
+    }
+
+    /// Perfis de um tipo, pelo único comando medido (serve `list_profiles` e `get_profile`).
+    fn perfis(
+        &self,
+        sessao: &mut dyn SessaoCli,
+        kind: ProfileKind,
+        operacao: &'static str,
+    ) -> Result<Vec<Profile>, TransportError> {
+        let comando = match kind {
+            ProfileKind::Bandwidth => "info configure qos profiles bandwidth flat",
+            ProfileKind::Line => "info configure qos profiles shaper flat",
+            _ => return Err(self.erro(operacao)),
+        };
+        let texto = sessao.executar(comando).map_err(|e| self.de_cli(e))?;
+        Ok(parse::parse_profiles(&texto)
+            .into_iter()
+            .map(|(nome, kind, taxa)| Profile {
+                nome,
+                kind,
+                versao: taxa.map(|t| t.to_string()).unwrap_or_default(),
+            })
+            .collect())
     }
 
     fn de_cli(&self, e: ErroCli) -> TransportError {
@@ -245,6 +295,24 @@ impl CliTransport {
 
 fn pon_tuple(p: PonRef) -> Option<(u8, u8, u8, u8)> {
     Some((p.rack, p.subrack, p.slot, p.porta))
+}
+
+/// `ont-<rack>-<shelf>-<slot>-<pon>-<ont>` → os cinco índices. O prefixo aceita `ONT-` (é a
+/// forma que o `get_onu` por TL1 devolve). Qualquer outra coisa é erro e nada vai ao NE.
+fn indices_da_onu(onu: &OnuId) -> Result<[u8; 5], TransportError> {
+    let invalido = || TransportError::RespostaInvalida {
+        esperado: "id de ONU ont-<rack>-<shelf>-<slot>-<pon>-<ont>",
+        recebido: onu.to_string(),
+    };
+    let partes: Vec<&str> = onu.as_str().split('-').collect();
+    if partes.len() != 6 || !partes[0].eq_ignore_ascii_case("ont") {
+        return Err(invalido());
+    }
+    let mut n = [0u8; 5];
+    for (destino, parte) in n.iter_mut().zip(&partes[1..]) {
+        *destino = parte.parse().map_err(|_| invalido())?;
+    }
+    Ok(n)
 }
 
 /// `lt:1/1/5` → `(1, 1, 5)`. Placa que não é `lt` (controladora, fant-f, vlt) não tem PON.
@@ -360,6 +428,120 @@ mod tests {
         let r = bloquear(t.exec(CanonicalCmd::GetOltInfo { olt: OltId::novo("olt-7360-1") })).expect("olt");
         let CanonicalResult::Olt(o) = r else { panic!("olt") };
         assert_eq!(o.slots, 13);
+    }
+
+    const OPTICS: &str = include_str!("../fixtures/optics.xml");
+
+    /// Sessão que anota o que seria enviado ao socket, com o mesmo gate R1 da sessão real.
+    struct Espia {
+        resposta: String,
+        pedidos: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl SessaoCli for Espia {
+        fn executar(&mut self, comando: &str) -> Result<String, ErroCli> {
+            crate::sessao::comando_permitido(comando)?;
+            self.pedidos.lock().unwrap().push(comando.to_string());
+            Ok(self.resposta.clone())
+        }
+    }
+
+    fn optica(
+        resposta: &str,
+        id: &str,
+    ) -> (Result<CanonicalResult, TransportError>, Vec<String>) {
+        let pedidos = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let s = Espia { resposta: resposta.into(), pedidos: pedidos.clone() };
+        let t = CliTransport::novo(
+            CliConfig::padrao("olt-7360-1", "lab-nokia-1", "10.0.0.11"),
+            Box::new(s),
+        );
+        let r = bloquear(t.exec(CanonicalCmd::GetOnuOptical { onu: OnuId::novo(id) }));
+        let enviados = pedidos.lock().unwrap().clone();
+        (r, enviados)
+    }
+
+    #[test]
+    fn optica_manda_um_comando_medido_e_le_a_fixture() {
+        for id in ["ont-1-1-5-16-5", "ONT-1-1-5-16-5"] {
+            let (r, enviados) = optica(OPTICS, id);
+            assert_eq!(enviados, ["show equipment ont optics 1/1/5/16/5 xml"]);
+            let CanonicalResult::Optical(o) = r.expect("óptica") else { panic!("optical") };
+            assert_eq!(o.ont_idx, "1/1/1/1/5"); // o que o NE (fixture) respondeu
+            assert_eq!(o.rx_dbm, Some(-24.56));
+            assert_eq!(o.tx_dbm, Some(2.344));
+            assert_eq!(o.temperatura_c, Some(63.898));
+            assert_eq!(o.tensao_v, Some(3.32));
+            assert_eq!(o.laser_bias, Some(13098.0));
+            assert_eq!(o.olt_rx_dbm, Some(-29.2));
+        }
+    }
+
+    #[test]
+    fn optica_sem_instance_e_erro_honesto() {
+        let (r, _) = optica("<runtime-data></runtime-data>", "ont-1-1-5-16-5");
+        let e = r.expect_err("sem instance não vira óptica vazia");
+        assert!(matches!(e, TransportError::FalhaDoNe { .. }), "{e:?}");
+        assert!(e.to_string().contains("não devolveu óptica"), "{e}");
+
+        let (r, _) = optica("Error : instance does not exist", "ont-1-1-5-16-5");
+        let e = r.expect_err("texto que não é xml");
+        assert!(matches!(e, TransportError::RespostaInvalida { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn id_malformado_ou_com_wildcard_nao_chega_ao_socket() {
+        for id in [
+            "",
+            "onu-1",
+            "ont-1-1-5-16",
+            "ont-1-1-5-16-5-9",
+            "pon-1-1-5-16-5",
+            "ont-1-1-5-16-*",
+            "ont-1-1-5-16-all",
+            "ont-1-1-5-16-999",
+        ] {
+            let (r, enviados) = optica(OPTICS, id);
+            let e = r.expect_err(id);
+            assert!(matches!(e, TransportError::RespostaInvalida { .. }), "{id}: {e:?}");
+            assert!(enviados.is_empty(), "{id}: enviou {enviados:?}");
+        }
+    }
+
+    #[test]
+    fn gate_r1_vale_para_o_comando_de_optica() {
+        use crate::sessao::comando_permitido;
+        assert!(comando_permitido("show equipment ont optics 1/1/5/16/5 xml").is_ok());
+        assert!(comando_permitido("show equipment ont optics 1/1/5/16/* xml").is_err());
+    }
+
+    #[test]
+    fn get_profile_acha_pelo_nome_exato_ou_diz_que_nao_achou() {
+        let t = transporte();
+        let pedir = |kind, nome: &str| {
+            bloquear(t.exec(CanonicalCmd::GetProfile {
+                source: SourceId::novo("lab-nokia-1"),
+                kind,
+                nome: nome.into(),
+            }))
+        };
+        let r = pedir(ProfileKind::Bandwidth, "HSI_1G_UP").expect("perfil existe");
+        let CanonicalResult::Profile(p) = r else { panic!("profile") };
+        assert_eq!((p.nome.as_str(), p.versao.as_str()), ("HSI_1G_UP", "1024000"));
+
+        for nome in ["HSI_1G", "hsi_1g_up", "HSI_1G_DOWN"] {
+            let e = pedir(ProfileKind::Bandwidth, nome).expect_err(nome);
+            assert!(
+                matches!(&e, TransportError::NaoEncontrado { chave, .. } if chave == nome),
+                "{e:?}"
+            );
+        }
+
+        let e = pedir(ProfileKind::Dba, "x").expect_err("tipo sem comando medido");
+        assert!(
+            matches!(e, TransportError::NaoSuportado { operacao: "get_profile", .. }),
+            "{e:?}"
+        );
     }
 
     #[test]

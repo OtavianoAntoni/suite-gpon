@@ -12,8 +12,8 @@ use crate::cmd::{
 };
 use crate::error::TransportError;
 use crate::result::{
-    Alarm, CanonicalResult, ConnectivityReport, InventoryExport, Olt, Onu, OnuEstado, PonPort,
-    Profile, Source, Tecnologia, WriteAck,
+    Alarm, CanonicalResult, ConnectivityReport, InventoryExport, Olt, Onu, OnuEstado, OpticaOnu,
+    PonPort, Profile, Source, Tecnologia, WriteAck,
 };
 use crate::{BoxFuture, Module, Transport};
 use std::sync::Mutex;
@@ -29,6 +29,8 @@ pub struct InMemoryTransport {
     pub onus: Vec<Onu>,
     pub perfis: Vec<Profile>,
     pub alarmes: Vec<Alarm>,
+    /// Óptica por ONU. ONU ausente daqui = o NE não devolveu óptica (nada é inventado).
+    pub opticas: Vec<(OnuId, OpticaOnu)>,
     /// Quando `Some`, todo `exec` devolve este erro — usado para testar a UI de falha.
     pub derrubar: Option<TransportError>,
     /// Registro do caminho canônico executado (id por chamada). Prova que não há atalho paralelo.
@@ -45,6 +47,7 @@ impl InMemoryTransport {
             onus: Vec::new(),
             perfis: Vec::new(),
             alarmes: Vec::new(),
+            opticas: Vec::new(),
             derrubar: None,
             chamadas: Mutex::new(Vec::new()),
         }
@@ -369,8 +372,36 @@ impl InMemoryTransport {
                 Ok(CanonicalResult::Profiles(perfis))
             }
 
-            CanonicalCmd::ListAlarms { source, filtro } => {
+            CanonicalCmd::GetOnuOptical { onu } => {
+                let _ = self.onu(&onu)?;
+                self.opticas
+                    .iter()
+                    .find(|(id, _)| *id == onu)
+                    .map(|(_, o)| CanonicalResult::Optical(o.clone()))
+                    .ok_or_else(|| TransportError::FalhaDoNe {
+                        mensagem: format!("(mock) o NE não devolveu óptica para {onu}"),
+                    })
+            }
+
+            CanonicalCmd::GetProfile { source, kind, nome } => {
                 if !self.fontes.iter().any(|f| f.id == source) {
+                    return Err(TransportError::NaoEncontrado {
+                        o_que: "fonte".into(),
+                        chave: source.to_string(),
+                    });
+                }
+                self.perfis
+                    .iter()
+                    .find(|p| p.kind == kind && p.nome == nome)
+                    .map(|p| CanonicalResult::Profile(p.clone()))
+                    .ok_or_else(|| TransportError::NaoEncontrado {
+                        o_que: format!("perfil {}", kind.as_str()),
+                        chave: nome,
+                    })
+            }
+
+            CanonicalCmd::ListAlarms { source, filtro } => {
+                if!self.fontes.iter().any(|f| f.id == source) {
                     return Err(TransportError::NaoEncontrado {
                         o_que: "fonte".into(),
                         chave: source.to_string(),

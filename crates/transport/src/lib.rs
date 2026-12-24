@@ -21,8 +21,8 @@ pub use cmd::{
 pub use analise::{agrupar_massiva, Cluster, Queda, JANELA_PADRAO_MIN};
 pub use error::TransportError;
 pub use result::{
-    Alarm, CanonicalResult, ConnectivityReport, InventoryExport, Olt, Onu, OnuEstado, PonPort,
-    Profile, Severidade, Source, Tecnologia, WriteAck,
+    Alarm, CanonicalResult, ConnectivityReport, InventoryExport, Olt, Onu, OnuEstado, OpticaOnu,
+    PonPort, Profile, Severidade, Source, Tecnologia, WriteAck,
 };
 
 use std::future::Future;

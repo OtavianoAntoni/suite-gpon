@@ -311,7 +311,42 @@ fn verifica_op16_set_onu_description(f: &Fixture) {
     }
 }
 
-// ---------- 16 testes por perfil ----------
+// ---------- óptica e perfil pontual (Fase 2, offline) ----------
+
+fn verifica_get_onu_optical(f: &Fixture) {
+    let r = bloquear(f.transporte.exec(CanonicalCmd::GetOnuOptical { onu: onu_id(f) }));
+    if f.modelo == ModeloNe::Nokia7360 {
+        let CanonicalResult::Optical(o) = r.expect("óptica da fixture") else {
+            panic!("esperava Optical")
+        };
+        assert_eq!(o.rx_dbm, Some(-24.56));
+        assert_eq!(o.olt_rx_dbm, Some(-29.2));
+        // ONU sem medição: erro, nunca número inventado.
+        let outra = f.transporte.onus[1].id.clone();
+        assert!(bloquear(f.transporte.exec(CanonicalCmd::GetOnuOptical { onu: outra })).is_err());
+    } else {
+        let e = r.expect_err("fixtures Huawei não têm óptica");
+        assert!(e.to_string().contains("não devolveu óptica"), "{e}");
+    }
+}
+
+fn verifica_get_profile(f: &Fixture, e: &Expectativa) {
+    let pedir = |nome: &str| {
+        bloquear(f.transporte.exec(CanonicalCmd::GetProfile {
+            source: fonte(f),
+            kind: ProfileKind::Line,
+            nome: nome.into(),
+        }))
+    };
+    let CanonicalResult::Profile(p) = pedir(e.perfil_line).expect("get_profile") else {
+        panic!("esperava Profile")
+    };
+    assert_eq!(p.nome, e.perfil_line);
+    let erro = pedir("nao-existe").expect_err("perfil inexistente");
+    assert!(erro.to_string().contains("nao-existe"), "{erro}");
+}
+
+// ---------- 18 testes por perfil ----------
 
 macro_rules! suite_do_perfil {
     ($modulo:ident, $modelo:expr) => {
@@ -404,6 +439,17 @@ macro_rules! suite_do_perfil {
             fn op16_set_onu_description() {
                 let f = carregar($modelo);
                 verifica_op16_set_onu_description(&f);
+            }
+            #[test]
+            fn f2_get_onu_optical() {
+                let f = carregar($modelo);
+                verifica_get_onu_optical(&f);
+            }
+            #[test]
+            fn f2_get_profile() {
+                let f = carregar($modelo);
+                let e = expectativa($modelo);
+                verifica_get_profile(&f, &e);
             }
         }
     };

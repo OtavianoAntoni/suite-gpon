@@ -16,8 +16,8 @@ use gpon_cofre::Cofre;
 use gpon_transport::analise::{agrupar_massiva, JANELA_PADRAO_MIN};
 use gpon_transport::testing::bloquear;
 use gpon_transport::{
-    CanonicalCmd, CanonicalResult, CriterioBusca, OltId, OnuId, OrdemOnu, Page, PonRef, ProfileKind,
-    SegmentoOnu, SourceId, Transport,
+    CanonicalCmd, CanonicalResult, CriterioBusca, Module, OltId, OnuId, OrdemOnu, Page, PonRef,
+    ProfileKind, SegmentoOnu, SourceId, Transport, TransportError,
 };
 use mock_ne_nokia::{Fixture, ModeloNe};
 use serde::Serialize;
@@ -437,6 +437,56 @@ pub struct MassivaDto {
     pub modulo: String,
 }
 
+// ---------- recusas: o motivo real para o operador ----------
+
+/// Por que o adaptador A não atende a operação (ids da §1.3). `None` = sem motivo específico.
+pub fn motivo_nao_suportado(operacao: &str) -> Option<&'static str> {
+    Some(match operacao {
+        "list_services" | "get_performance" | "list_onu_register_history" => {
+            "sem comando medido no NE 7360 — ver docs/FASE2-MAPA.md §3.3"
+        }
+        "list_tasks/get_task" | "list_tasks" | "get_task" | "download_backup" => {
+            "há evidência em disco, mas sem comando medido no NE 7360 — ver docs/FASE2-MAPA.md §3.3"
+        }
+        "cancel_task" => "sem evidência em A — ver docs/FASE2-MAPA.md §2",
+        "ack_alarm/clear_alarm" | "ack_alarm" | "clear_alarm" => {
+            "escrita nunca executada em equipamento (depende de playbook) — ver docs/FASE2-MAPA.md §2"
+        }
+        "authorize_onu" | "deauthorize_onu" | "reset_onu" | "set_onu_description"
+        | "add_service" | "remove_service" | "upgrade_ont_firmware" | "batch_upgrade"
+        | "backup_ne/restore_ne" | "create_profile/delete_profile/apply_profile" => {
+            "escrita não executada em equipamento (a v1 é só leitura) — ver docs/FASE2-MAPA.md §3.3"
+        }
+        "find_onu_by_sn" => {
+            "sem comando único medido no NE 7360; procurar exigiria varrer as PONs (R1)"
+        }
+        "list_onus" => "no NE 7360 a listagem é por PON; a OLT inteira exigiria varredura (R1)",
+        "list_profiles" | "get_profile" => {
+            "no NE 7360 só os perfis bandwidth e line têm comando medido"
+        }
+        "get_onu" | "list_alarms" => "vai pelo TL1 e esta fonte não tem sessão TL1",
+        "get_onu_auth_mode" => {
+            "em A o modo de autenticação é da PON (AUTHTYPE em RTRV-PON), não da ONT"
+        }
+        "test_connectivity" => "sem comando medido no NE 7360",
+        _ => return None,
+    })
+}
+
+/// Erro de transporte em texto de tela: em A, a recusa leva o motivo junto.
+fn falha(e: TransportError) -> String {
+    let motivo = match &e {
+        TransportError::NaoSuportado { modulo, operacao } if modulo == Module::A.tag() => {
+            motivo_nao_suportado(operacao)
+        }
+        _ => None,
+    };
+    match motivo {
+        Some(m) => format!("{e}: {m}"),
+        None => e.to_string(),
+    }
+}
+
 // ---------- conversões ----------
 
 fn onu_dto(o: &gpon_transport::Onu) -> OnuDto {
@@ -478,7 +528,7 @@ fn onus_de(
         page: Page { offset: 0, limit },
         ordenar_por: ordem,
     };
-    match bloquear(t.exec(cmd)).map_err(|e| e.to_string())? {
+    match bloquear(t.exec(cmd)).map_err(falha)? {
         CanonicalResult::Onus { itens, total } => {
             let sem_hora = itens.iter().filter(|o| o.ultima_queda.is_none()).count();
             Ok(PaginaOnusDto {
@@ -617,9 +667,7 @@ pub fn detalhe_olt_de(app: &Aplicacao, fonte: &str, olt: &str) -> Result<OltDeta
 pub fn onu_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<OnuDto, String> {
     let ne = app.ne(fonte)?;
     let t = ne.transporte()?;
-    match bloquear(t.exec(CanonicalCmd::GetOnu { onu: OnuId::novo(onu) }))
-        .map_err(|e| e.to_string())?
-    {
+    match bloquear(t.exec(CanonicalCmd::GetOnu { onu: OnuId::novo(onu) })).map_err(falha)? {
         CanonicalResult::Onu(o) => Ok(onu_dto(&o)),
         outro => Err(format!("get_onu devolveu {}", outro.tipo())),
     }
@@ -676,7 +724,7 @@ pub fn busca_de(
         }),
         Ok(outro) => Err(format!("busca devolveu {}", outro.tipo())),
         // "não achei" e "não existe nesta fase" são coisas diferentes para o operador.
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(falha(e)),
     }
 }
 
@@ -771,7 +819,7 @@ pub fn alarmes_de(
     let ne = app.ne(fonte)?;
     let t = ne.transporte()?;
     let cmd = CanonicalCmd::ListAlarms { source: SourceId::novo(fonte), filtro };
-    match bloquear(t.exec(cmd)).map_err(|e| e.to_string())? {
+    match bloquear(t.exec(cmd)).map_err(falha)? {
         CanonicalResult::Alarms(itens) => Ok(itens
             .iter()
             .map(|a| AlarmeDto {
@@ -813,7 +861,7 @@ pub fn conectividade_de(app: &Aplicacao, fonte: &str) -> Result<ConectividadeDto
     let ne = app.ne(fonte)?;
     let t = ne.transporte()?;
     match bloquear(t.exec(CanonicalCmd::TestConnectivity { source: SourceId::novo(fonte) }))
-        .map_err(|e| e.to_string())?
+        .map_err(falha)?
     {
         CanonicalResult::Connectivity(r) => Ok(ConectividadeDto {
             fonte: fonte.to_string(),
@@ -845,17 +893,77 @@ pub fn perfis_de(app: &Aplicacao, fonte: &str, kind: &str) -> Result<Vec<PerfilD
         .find(|k| k.as_str() == kind)
         .ok_or_else(|| format!("tipo de perfil desconhecido: {kind}"))?;
     match bloquear(t.exec(CanonicalCmd::ListProfiles { source: SourceId::novo(fonte), kind }))
-        .map_err(|e| e.to_string())?
+        .map_err(falha)?
     {
-        CanonicalResult::Profiles(itens) => Ok(itens
-            .iter()
-            .map(|p| PerfilDto {
-                nome: p.nome.clone(),
-                tipo: p.kind.as_str().to_string(),
-                detalhe: p.versao.clone(),
-            })
-            .collect()),
+        CanonicalResult::Profiles(itens) => Ok(itens.iter().map(perfil_dto).collect()),
         outro => Err(format!("list_profiles devolveu {}", outro.tipo())),
+    }
+}
+
+fn perfil_dto(p: &gpon_transport::Profile) -> PerfilDto {
+    PerfilDto {
+        nome: p.nome.clone(),
+        tipo: p.kind.as_str().to_string(),
+        detalhe: p.versao.clone(),
+    }
+}
+
+/// `get_profile` — um perfil pelo tipo e nome exato.
+pub fn perfil_de(
+    app: &Aplicacao,
+    fonte: &str,
+    kind: &str,
+    nome: &str,
+) -> Result<PerfilDto, String> {
+    let ne = app.ne(fonte)?;
+    let t = ne.transporte()?;
+    let kind = ProfileKind::TODOS
+        .into_iter()
+        .find(|k| k.as_str() == kind)
+        .ok_or_else(|| format!("tipo de perfil desconhecido: {kind}"))?;
+    let cmd = CanonicalCmd::GetProfile {
+        source: SourceId::novo(fonte),
+        kind,
+        nome: nome.to_string(),
+    };
+    match bloquear(t.exec(cmd)).map_err(falha)? {
+        CanonicalResult::Profile(p) => Ok(perfil_dto(&p)),
+        outro => Err(format!("get_profile devolveu {}", outro.tipo())),
+    }
+}
+
+/// `get_onu_optical` — óptica de uma ONU. `None` em um campo = a tela escreve "não informado".
+#[derive(Serialize, Debug, Clone)]
+pub struct OpticaDto {
+    /// Id pedido (o que a tela tem em mãos).
+    pub onu: String,
+    /// Índice que o NE devolveu.
+    pub ont_idx: String,
+    pub rx_dbm: Option<f32>,
+    pub tx_dbm: Option<f32>,
+    pub temperatura_c: Option<f32>,
+    pub tensao_v: Option<f32>,
+    pub laser_bias: Option<f32>,
+    pub olt_rx_dbm: Option<f32>,
+    pub modulo: String,
+}
+
+pub fn optica_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<OpticaDto, String> {
+    let ne = app.ne(fonte)?;
+    let t = ne.transporte()?;
+    match bloquear(t.exec(CanonicalCmd::GetOnuOptical { onu: OnuId::novo(onu) })).map_err(falha)? {
+        CanonicalResult::Optical(o) => Ok(OpticaDto {
+            onu: onu.to_string(),
+            ont_idx: o.ont_idx,
+            rx_dbm: o.rx_dbm,
+            tx_dbm: o.tx_dbm,
+            temperatura_c: o.temperatura_c,
+            tensao_v: o.tensao_v,
+            laser_bias: o.laser_bias,
+            olt_rx_dbm: o.olt_rx_dbm,
+            modulo: ne.modulo(),
+        }),
+        outro => Err(format!("get_onu_optical devolveu {}", outro.tipo())),
     }
 }
 
@@ -874,7 +982,7 @@ pub fn modo_auth_de(app: &Aplicacao, fonte: &str, onu: &str) -> Result<ModoAuthD
     let ne = app.ne(fonte)?;
     let t = ne.transporte()?;
     match bloquear(t.exec(CanonicalCmd::GetOnuAuthMode { onu: OnuId::novo(onu) }))
-        .map_err(|e| e.to_string())?
+        .map_err(falha)?
     {
         CanonicalResult::AuthMode(m) => Ok(ModoAuthDto {
             onu: onu.to_string(),
@@ -1403,6 +1511,46 @@ mod testes {
             "modo fora do vocabulário do contrato: {}",
             m.modo
         );
+    }
+
+    #[test]
+    fn optica_e_perfil_pontual_chegam_na_tela() {
+        let app = app();
+        let f = fontes_de(&app)[0].id.clone();
+
+        let o = optica_de(&app, &f, "ont-1-1-1-1-5").expect("óptica da fixture");
+        assert_eq!((o.rx_dbm, o.olt_rx_dbm), (Some(-24.56), Some(-29.2)));
+        assert_eq!((o.onu.as_str(), o.modulo.as_str()), ("ont-1-1-1-1-5", "A"));
+        let e = optica_de(&app, &f, "ont-1-1-1-1-6").expect_err("sem medição");
+        assert!(e.contains("não devolveu óptica"), "{e}");
+
+        let p = perfil_de(&app, &f, "line", "HSI_1G_DOWN").expect("perfil");
+        assert_eq!((p.nome.as_str(), p.tipo.as_str()), ("HSI_1G_DOWN", "line"));
+        let e = perfil_de(&app, &f, "line", "nao-existe").expect_err("não existe");
+        assert!(e.contains("nao-existe"), "{e}");
+        assert!(perfil_de(&app, &f, "xyz", "p").unwrap_err().contains("desconhecido"));
+    }
+
+    #[test]
+    fn recusa_em_a_diz_o_motivo_e_aponta_o_mapa() {
+        for op in ["list_services", "get_performance", "download_backup"] {
+            let texto = falha(TransportError::NaoSuportado { modulo: "A".into(), operacao: op });
+            assert!(texto.contains(op), "{texto}");
+            assert!(texto.contains("sem comando medido no NE 7360"), "{texto}");
+            assert!(texto.contains("docs/FASE2-MAPA.md §3.3"), "{texto}");
+        }
+        // o motivo é do 7360: outro módulo não recebe o texto de A
+        let c = falha(TransportError::NaoSuportado {
+            modulo: "C".into(),
+            operacao: "list_services",
+        });
+        assert!(!c.contains("7360"), "{c}");
+
+        // caminho real: o adaptador recusa e a mensagem chega com o motivo
+        let app = app();
+        app.nes.write().unwrap().push(ne_ao_vivo());
+        let e = busca_de(&app, "ne-teste", "sn", "ALCL:1").err().expect("sem busca no replay");
+        assert!(e.contains("find_onu_by_sn") && e.contains("varrer"), "{e}");
     }
 
     #[test]

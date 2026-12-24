@@ -3,7 +3,7 @@
 //!
 //! | Operação | Canal |
 //! |---|---|
-//! | `list_sources`, `list_olts`, `get_olt_info`, `list_pon_ports`, `list_onus`, `list_profiles` | CLI |
+//! | `list_sources`, `list_olts`, `get_olt_info`, `list_pon_ports`, `list_onus`, `list_profiles`, `get_profile`, `get_onu_optical` | CLI |
 //! | `get_onu`, `list_alarms` | TL1 |
 //! | o resto | `NaoSuportado` (os dois canais recusam; não se inventa comando) |
 //!
