@@ -12,6 +12,7 @@ import type {
 	ConectividadeDto,
 	ConfigFonteAoVivo,
 	OperacionalDto,
+	DesempenhoDto,
 	OpticaDto,
 	Confirmacao,
 	Fonte,
@@ -324,6 +325,10 @@ export const ponteDemo: Ponte = {
 			down_reason: achada.motivo_queda,
 			modulo: FONTE.modulo
 		};
+	},
+	async desempenho(_fonte: string, onu: string): Promise<DesempenhoDto> {
+		// A demonstração não inventa contador: só diz que não tem.
+		throw new Error(`modo demonstração: sem contadores TC medidos para ${onu}`);
 	},
 	async configFonteAoVivo(): Promise<ConfigFonteAoVivo> {
 		throw new Error('modo demonstração: não há cadastro de fonte ao vivo');

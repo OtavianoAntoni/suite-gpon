@@ -1,0 +1,16 @@
+show equipment ont tc-layer ont-side current-interval 1/1/1/1/9
+==========================================================================================
+current-interval table
+==========================================================================================
+              |       lost        |receive|transmit|              |               |bad
+ont-idx       |frags-down frags-up|frags  |frags   |receive-blocks|transmit-blocks|headers
+--------------+----------+--------+-------+--------+--------------+---------------+-------
+1/1/1/1/9      0          0        4846    2463     126662         10876           0
+------------------------------------------------------------------------------------------
+current-interval count : 1
+==========================================================================================
+OLT-EXEMPLO-01>#
+
+26/12/24 17:31:30 major alarm occurred for ip-addr x.x.x.x  : Successful Management login, Username : usuario , Type : CLI
+
+OLT-EXEMPLO-01>#

@@ -13,7 +13,7 @@ use crate::cmd::{
 use crate::error::TransportError;
 use crate::result::{
     Alarm, CanonicalResult, ConnectivityReport, InventoryExport, Olt, Onu, OnuEstado,
-    OperationalData, OpticaOnu, PonPort, Profile, Source, Tecnologia, WriteAck,
+    OperationalData, OpticaOnu, PerformanceOnu, PonPort, Profile, Source,Tecnologia, WriteAck,
 };
 use crate::{BoxFuture, Module, Transport};
 use std::sync::Mutex;
@@ -33,6 +33,8 @@ pub struct InMemoryTransport {
     pub opticas: Vec<(OnuId, OpticaOnu)>,
     /// Dados operacionais por ONU. ONU ausente daqui = o NE não devolveu (nada é inventado).
     pub operacionais: Vec<(OnuId, OperationalData)>,
+    /// Contadores TC por ONU. ONU ausente daqui = o NE não devolveu.
+    pub desempenhos: Vec<(OnuId, PerformanceOnu)>,
     /// Quando `Some`, todo `exec` devolve este erro — usado para testar a UI de falha.
     pub derrubar: Option<TransportError>,
     /// Registro do caminho canônico executado (id por chamada). Prova que não há atalho paralelo.
@@ -51,6 +53,7 @@ impl InMemoryTransport {
             alarmes: Vec::new(),
             opticas: Vec::new(),
             operacionais: Vec::new(),
+            desempenhos: Vec::new(),
             derrubar: None,
             chamadas: Mutex::new(Vec::new()),
         }
@@ -394,6 +397,17 @@ impl InMemoryTransport {
                     .map(|(_, d)| CanonicalResult::Operational(d.clone()))
                     .ok_or_else(|| TransportError::FalhaDoNe {
                         mensagem: format!("(mock) o NE não devolveu dados operacionais para {onu}"),
+                    })
+            }
+
+            CanonicalCmd::GetPerformance { onu } => {
+                let _ = self.onu(&onu)?;
+                self.desempenhos
+                    .iter()
+                    .find(|(id, _)| *id == onu)
+                    .map(|(_, p)| CanonicalResult::Performance(p.clone()))
+                    .ok_or_else(|| TransportError::FalhaDoNe {
+                        mensagem: format!("(mock) o NE não devolveu contadores TC para {onu}"),
                     })
             }
 

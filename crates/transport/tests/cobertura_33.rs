@@ -24,7 +24,7 @@ use std::path::PathBuf;
 const LACUNAS_CONHECIDAS: [&str; 2] = ["discover_ne", "set_source_credentials"];
 
 /// Quantas variantes `CanonicalCmd` tem (ver `indice_da_variante`).
-const VARIANTES: usize = 19;
+const VARIANTES: usize = 20;
 
 /// `match` exaustivo de propósito: variante nova não compila até entrar neste mapa.
 fn indice_da_variante(c: &CanonicalCmd) -> (usize, &'static str) {
@@ -49,6 +49,7 @@ fn indice_da_variante(c: &CanonicalCmd) -> (usize, &'static str) {
         C::DeauthorizeOnu { .. } => (16, "DeauthorizeOnu"),
         C::ResetOnu { .. } => (17, "ResetOnu"),
         C::SetOnuDescription { .. } => (18, "SetOnuDescription"),
+        C::GetPerformance { .. } => (19, "GetPerformance"),
     }
 }
 
@@ -56,6 +57,7 @@ fn todas_as_variantes() -> Vec<CanonicalCmd> {
     let mut v = CanonicalCmd::todos_do_escopo_fase1();
     v.push(CanonicalCmd::GetOnuOptical { onu: OnuId::novo("onu-1") });
     v.push(CanonicalCmd::GetOnuOperationalData { onu: OnuId::novo("onu-1") });
+    v.push(CanonicalCmd::GetPerformance { onu: OnuId::novo("onu-1") });
     v.push(CanonicalCmd::GetProfile {
         source: SourceId::novo("fonte-1"),
         kind: ProfileKind::Line,

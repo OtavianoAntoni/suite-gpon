@@ -164,6 +164,7 @@ pub fn run() {
             comandos::modo_auth_onu,
             comandos::optica_onu,
             comandos::operacional_onu,
+            comandos::desempenho_onu,
             comandos::exportar_inventario,
             comandos::previa_escrita,
             comandos::confirmar_escrita,

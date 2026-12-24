@@ -328,6 +328,20 @@ fn nokia_7360_entrega_a_ficha_da_onu_gravada() {
     assert!(bloquear(f.transporte.exec(cmd)).is_err());
 }
 
+/// Contadores TC do perfil A pelo caminho canônico; ONT sem registro não ganha zeros.
+#[test]
+fn nokia_7360_entrega_os_contadores_tc_medidos() {
+    let f = carregar(ModeloNe::Nokia7360);
+    let cmd = CanonicalCmd::GetPerformance { onu: OnuId::novo("ont-1-1-1-1-9") };
+    let CanonicalResult::Performance(p) = bloquear(f.transporte.exec(cmd)).expect("tc") else {
+        panic!("esperava Performance")
+    };
+    assert_eq!(p.intervalo, "current-interval");
+    assert_eq!((p.receive_frags, p.transmit_frags, p.bad_headers), (Some(4846), Some(2463), Some(0)));
+    let cmd = CanonicalCmd::GetPerformance { onu: OnuId::novo("ont-1-1-1-1-6") };
+    assert!(bloquear(f.transporte.exec(cmd)).is_err());
+}
+
 fn verifica_get_onu_optical(f: &Fixture) {
     let r = bloquear(f.transporte.exec(CanonicalCmd::GetOnuOptical { onu: onu_id(f) }));
     if f.modelo == ModeloNe::Nokia7360 {

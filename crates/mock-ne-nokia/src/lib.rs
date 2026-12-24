@@ -11,7 +11,7 @@
 use gpon_domain::ops::Module;
 use gpon_transport::testing::InMemoryTransport;
 use gpon_transport::{
-    result::{FichaOnu, OperationalData}, Alarm, Olt, OltId, Onu, OnuEstado, OnuId, OpticaOnu, PonPort,
+    result::{FichaOnu, OperationalData, PerformanceOnu},Alarm, Olt, OltId, Onu, OnuEstado, OnuId, OpticaOnu, PonPort,
     PonRef, Profile, ProfileKind,
     Severidade, Source, SourceId, Tecnologia,
 };
@@ -426,9 +426,33 @@ impl Fixture {
                     t.operacionais.push((onu, d));
                 }
 
+                "desempenho" => {
+                    let onu = OnuId::novo(exigir(&c, "onu", &nome_arq, n)?);
+                    // ausente ou vazio = o NE não informou
+                    let conta = |chave: &str| match campo(&c, chave).filter(|s| !s.is_empty()) {
+                        None => Ok(None),
+                        Some(v) => v
+                            .parse::<u64>()
+                            .map(Some)
+                            .map_err(|_| erro(format!("campo {chave} não é número: {v:?}"))),
+                    };
+                    let p = PerformanceOnu {
+                        ont_idx: exigir(&c, "ont_idx", &nome_arq, n)?.to_string(),
+                        intervalo: "current-interval",
+                        lost_frags_down: conta("lost_down")?,
+                        lost_frags_up: conta("lost_up")?,
+                        receive_frags: conta("rx_frags")?,
+                        transmit_frags: conta("tx_frags")?,
+                        receive_blocks: conta("rx_blocks")?,
+                        transmit_blocks: conta("tx_blocks")?,
+                        bad_headers: conta("bad_headers")?,
+                    };
+                    t.desempenhos.push((onu, p));
+                }
+
                 outro => {
                     return Err(erro(format!(
-                        "tipo de registro desconhecido: {outro:?} (esperado fonte|olt|pon|onu|perfil|alarme|optica|operacional)"
+                        "tipo de registro desconhecido: {outro:?} (esperado fonte|olt|pon|onu|perfil|alarme|optica|operacional|desempenho)"
                     )))
                 }
             }

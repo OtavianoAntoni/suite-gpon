@@ -43,6 +43,10 @@ pub const FIXTURES_7360: &[(&str, &str)] = &[
         "info configure equipment ont interface 1/1/1/1/9 flat",
         include_str!("../fixtures/ont_info_flat.txt"),
     ),
+    (
+        "show equipment ont tc-layer ont-side current-interval 1/1/1/1/9",
+        include_str!("../fixtures/tc_current_interval.txt"),
+    ),
 ];
 
 pub struct ReplaySessao {
@@ -98,6 +102,7 @@ impl SessaoCli for ReplaySessao {
 // | show equipment ont operational-data 1/1/1/1/9    | ont_operational_data.txt  | dados operacionais (id get_onu) |
 // | show equipment ont interface 1/1/1/1/9 detail    | ont_interface_detail.txt  | dados operacionais (ficha) |
 // | info configure equipment ont interface … 9 flat  | ont_info_flat.txt         | dados operacionais (ficha) |
+// | show equipment ont tc-layer ont-side … 1/1/1/1/9 | tc_current_interval.txt   | get_performance |
 //
 // Sem comando CLI: list_sources e list_olts saem do cadastro; get_onu e list_alarms vão pelo TL1.
 // Atenção: `ont_index_sn.txt` é sintética e não bate com a listagem da PON (lá a ONT 9 tem o
