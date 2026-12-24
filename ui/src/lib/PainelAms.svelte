@@ -145,16 +145,63 @@
 		}
 	}
 
-	function atributos(o: OntAms): [string, string][] {
-		const fixos: [string, string | null][] = [
+	/** O que `OntAmsDto` manda além do tipo comum da ponte. */
+	type FichaAms = OntAms & {
+		ip_gerencia: string | null;
+		mac: string | null;
+		auth_logico: string | null;
+		grupos: { familia: string; atributos: [string, string][] }[];
+		aviso_operacional: string;
+	};
+
+	/** Os 4 pedidos na consulta aparecem sempre; os outros 3, só se o AMS mandar. */
+	function nomeados(o: FichaAms): [string, string][] {
+		const pedidos: [string, string | null][] = [
 			['serial', o.serial],
 			['alias 1 (desc1)', o.alias1],
 			['alias 2 (desc2)', o.alias2],
 			['subscriber loc id', o.loc_id]
 		];
-		return [...fixos.map(([n, v]): [string, string] => [n, v ?? 'não informado']), ...o.outros];
+		const seVierem: [string, string | null][] = [
+			['IP de gerência', o.ip_gerencia],
+			['MAC', o.mac],
+			['logical auth id', o.auth_logico]
+		];
+		return [
+			...pedidos.map(([n, v]): [string, string] => [n, v ?? 'não veio nesta consulta']),
+			...seVierem.flatMap(([n, v]): [string, string][] => (v ? [[n, v]] : []))
+		];
 	}
 </script>
+
+{#snippet ficha(o: FichaAms, como: string)}
+	<div class="ficha" data-resultado="ONT no AMS">
+		{@render origem('A')}
+		<span class="meta">{como}</span>
+		<!-- chave por índice: o AMS pode repetir um nome de atributo -->
+		<dl>
+			{#each nomeados(o) as [nome, valor], i (i)}
+				<dt>{nome}</dt>
+				<dd>{valor}</dd>
+			{/each}
+		</dl>
+		{#each o.grupos as g (g.familia)}
+			<strong class="familia">{g.familia}</strong>
+			<dl>
+				{#each g.atributos as [nome, valor], i (i)}
+					<dt>{nome}</dt>
+					<dd>{valor}</dd>
+				{/each}
+			</dl>
+		{/each}
+		{#if !o.ip_gerencia || !o.mac || !o.auth_logico}
+			<p class="meta">
+				IP de gerência, MAC e logical auth id: esta consulta não os pede ao AMS (ainda não medido).
+			</p>
+		{/if}
+		<p class="meta">{o.aviso_operacional}</p>
+	</div>
+{/snippet}
 
 {#if servidor}
 	<section class="ams" data-resultado="servidor AMS">
@@ -293,25 +340,13 @@
 						<strong>{ont.caminho ?? 'ONT'}</strong>
 						<div class="meta mono">{ont.nome_amigavel ?? ''}</div>
 						<div class="mono">{ont.moid ?? 'moid não reconhecido'}</div>
-						<!-- chave por índice: o AMS pode repetir um nome de atributo -->
-						<dl>
-							{#each atributos(ont) as [nome, valor], i (i)}
-								<dt>{nome}</dt>
-								<dd>{valor}</dd>
-							{/each}
-						</dl>
+						{@render ficha(ont as FichaAms, 'o que veio na busca')}
 						{#if lendoDetalhe}
 							<p class="meta">consultando o detalhe no AMS…</p>
 						{:else if erroDetalhe}
 							<p class="falha">detalhe por moid: {erroDetalhe}</p>
 						{:else if detalhe}
-							<p class="meta">lido pelo moid:</p>
-							<dl>
-								{#each atributos(detalhe) as [nome, valor], i (i)}
-									<dt>{nome}</dt>
-									<dd>{valor}</dd>
-								{/each}
-							</dl>
+							{@render ficha(detalhe as FichaAms, 'lido pelo moid')}
 						{/if}
 					</div>
 				{/if}
@@ -454,6 +489,14 @@
 		margin-top: 10px;
 		padding-top: 8px;
 		user-select: text;
+	}
+	.ficha {
+		margin-top: 8px;
+	}
+	.familia {
+		font-size: 11px;
+		text-transform: uppercase;
+		color: var(--cor-texto-suave);
 	}
 	dl {
 		display: grid;
