@@ -638,3 +638,41 @@ ainda sem comando medido; o **índice UNI** de uma ONT não é informado por com
 foi inferido pelo tipo `hgu`) — por isso o FDB ainda não vira tela; `test_connectivity`,
 `get_onu_auth_mode` e `export_inventory` têm variante e o adaptador A recusa; a mensagem de recusa do
 AMS por limite de sessões **não foi vista ao vivo** (só o tratamento no código).
+
+---
+
+## 2026-12-24 (10) — navegação PON > ONU com o servidor AMS real
+
+O dono: *"hoje só dá pra ver o cliente se eu souber o SN dele, não dá pra consultar nem navegar
+pela PON"*. A árvore PON/ONU só existia no canal ao vivo/mock; o canal AMS não tinha "listar as
+ONTs de um NE".
+
+### O que foi medido (AMS 10.99.1.86, 1 login, leitura, neId 81 = `IGGR-01`)
+
+| Consulta | Resultado |
+|---|---|
+| `queryData` de ONT com `LIKE %` | **0 linhas** em 72 ms — o `%` é literal (não é curinga) |
+| `queryData` de ONT **sem condição**, `neIds=[81]`, teto 4096 | 4096 linhas (teto), 1,28 MB, 1,95 s |
+| idem, teto **16384** | **4328 ONTs (lista completa, `no_teto: false`), 1,35 MB, 1,66 s**, 112 PONs (LT1–LT7 × 16) |
+| campos por ONT | `moid`, `serial`, `alias1` (4245), `alias2` (4230), `locId` — todos com 4328 |
+| `moid` → posição | **PON = `portNr`**, **LT = `slotNr` − 2** (confirmado: slot 3→LT1 … slot 9→LT7) |
+| FDB pelo AMS (`gponL2VlanPortVlanCurrentMac` + `extendUserPortFdbUserAddress`, `neIds=[81]`) | **6559 linhas, 3,43 MB, 3,9 s** — mas o `moid` é `/elementNr=149/…/slotNr=3/portNr=1/ontVlanNr=0/macAddress=X`: **não tem `ontNr`** e nenhuma linha amarra à ONT (`ONTs distintas 0`). O FDB do AMS é **por PON/VLAN**, não por ONU |
+
+### O que entrou no código
+
+| Onde | Como ficou |
+|---|---|
+| `crates/ams-jmx/src/lista.rs` | `Cliente::listar_onts_do_ne(ne_id)` (`queryData` sem condição), teto `MAX_LINHAS_NE = 16384`; lista marcada como **parcial** quando enche o teto pedido **ou** quando o AMS corta pelo `m_limit` do `m_pagingInfo` |
+| `crates/app` + `src-tauri` | `listar_onts_ams(fonte, ne_id)` (comando Tauri) |
+| `ui` (`PainelAms.svelte`, `ams.svelte.ts`, `ipc.ts`) | botão explícito **"carregar ONUs da OLT"** (consulta de ~1,4 MB — não carrega sozinho); navegação **LT → PON → ONUs** com SN, alias 1, alias 2, locId; clique abre o detalhe da ONT; aviso de **lista parcial**; distingue "PON sem ONU" de "PON não carregada" |
+| sonda | `ams_smoke --listar-onts --ne <id>` (roda o caminho real do app fora da janela) |
+
+**Prova:** `ams-jmx` 86+3 → **87+3** · `gpon-app` 65 → **70** · `cargo check -p suite-gpon --tests` ok
+· `npm run check` 0/0 · `npm run build` ok (73 blocos com selo).
+
+**Aberto (honesto):** `LT = slotNr − 2` foi medido **só neste chassi** (a tela avisa que a LT foi
+calculada); o FDB do AMS é por PON/VLAN e **não** diz de qual ONU é o MAC — só o CLI dá MAC por ONT
+(`show vlan bridge-port-fdb <AID>/<slot>/<porta>`, exige o índice UNI, que o NE não informa por
+comando conhecido); `ng2Ont` fica fora da listagem; o `m_pagingInfo` traz `m_limit` e um cursor
+(`m_pageInfo`) que não foi usado (não precisou: 4328 < 16384); abrir uma OLT grande custa ~2,5 s e
+~4,8 MB de tráfego AMS; a tela ainda não foi vista rodando (item E do dono).
