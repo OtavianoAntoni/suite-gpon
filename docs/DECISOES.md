@@ -541,3 +541,43 @@ detalhe_ont:
 - Achado de passagem: o **detalhe por moid funciona** (devolveu `alias1`/`locId`), o que estava registrado como
   "formato não medido" em `docs/DEMANDAS.md` — atualizar lá quando a próxima rodada tocar do canal AMS.
 - `ams_smoke --sn <serial>` sem `--ne` passa a exercitar exatamente esse caminho (antes só buscava dentro de um NE).
+
+---
+
+## 2026-12-24 (7) — nome da OLT na busca ampla (`elementNr` → NE) e listagem por Lab consertada
+
+### `elementNr` → NE (2 sessões JMX de leitura, autorizadas)
+
+O `elementNr` do `moid` **é o id do agente**, não do NE (no jar do cliente, `Agent.getMObjectId()` monta
+`/elementNr=<id>`; `Ne.getMObjectId()` monta `/neNr=<neId>`).
+
+| MBean | Leitura |
+|---|---|
+| `application.nemgr:service=neListService` | `findAgentParent(<elementNr>)` → `/neNr=<neId>` |
+| `findNeInformation(<neId>)` | agente principal do NE (o 150 é o IHUB do mesmo NE) |
+| `getNeNamesCache` | `<neId>` → nome |
+
+- **Provado ao vivo** com o caminho real do app: `ams_smoke --sn <serial>` sem `--ne` → 1 ONT,
+  `OLT: <NE> (neId 81)`.
+- Código: `ams-jmx::Cliente::ne_do_agente` (`findAgentParent` → `neNr`), campo `olt` no DTO com cache por
+  sessão, coluna OLT da busca ampla mostrando o nome; sem resposta do AMS a busca continua valendo.
+- Testes: `ams-jmx` 76 → **79**, `gpon-app` 53 → **56**.
+
+### Listagem por Lab — defeito grave na tela
+
+Os três labs (`lab-nokia-7360`, `lab-ma5800`, `lab-ma5600t`) têm a PON **`1/1/1/1`** e a tela guardava as ONUs
+só por `rack/slot/porta`, sem a fonte: abrir a mesma PON num lab Huawei mostrava as 11 ONUs do Nokia.
+
+| Correção | Prova |
+|---|---|
+| cache de ONUs/PONs/árvore passa a incluir a **fonte** (e a consulta de OLT/PON usa o lab certo) | `pon_de_mesmo_caminho_nao_mistura_labs` + `filtros.test.mjs` |
+| trocar de lab limpa PON/ONU/busca/alarmes do anterior | `svelte-check` + build |
+| perfis oferecidos conforme o módulo (C: line, dba, onu_type) | `filtros.test.mjs` |
+| `mac` no detalhe da ONU (`OnuDto.mac`) | `cada_lab_lista_da_fonte_ao_detalhe_da_onu` |
+| indicador A/B/C/D do topo (marcava sempre A); "+N ONU(s)" na árvore; tecnologia/admin/split no cabeçalho da PON; vendor e "não informado"; PON vazia sem o aviso de hora de queda | `svelte-check` + build |
+| teste de conexão do módulo C dizia medir o "servidor AMS" | `test_connectivity_traz_a_ressalva_p3_do_modulo_a` |
+
+**Aberto:** a tela não foi vista rodando depois do conserto (falta abrir o app e passar pelos três labs na mesma
+PON); óptica e dados operacionais no módulo C não existem na fixture e a tela mostra erro em vez de "não
+informado" (deixado assim, de propósito); modo de autenticação do módulo C é deduzido pelo mock (fixture não tem
+o campo).

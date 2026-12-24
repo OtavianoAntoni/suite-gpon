@@ -383,6 +383,8 @@ pub struct OnuDto {
     pub slot: u8,
     pub porta: u8,
     pub sn: String,
+    /// `None` = o NE não informou MAC.
+    pub mac: Option<String>,
     pub nome: String,
     pub descricao: String,
     pub estado: String,
@@ -517,6 +519,7 @@ fn onu_dto(o: &gpon_transport::Onu) -> OnuDto {
         slot: o.pon.slot,
         porta: o.pon.porta,
         sn: o.sn.clone(),
+        mac: o.mac.clone(),
         nome: o.nome.clone(),
         descricao: o.descricao.clone(),
         estado: o.estado.as_str().to_string(),
@@ -907,7 +910,13 @@ pub fn conectividade_de(app: &Aplicacao, fonte: &str) -> Result<ConectividadeDto
             alcancou_ne: r.alcancou_ne,
             latencia_ms: r.latencia_ms,
             mensagem: r.mensagem,
-            ressalva: "mede a conexão com o servidor AMS; o alcance até a OLT (AMS → NE) é o segundo passo da Fase 2".to_string(),
+            // P3 é uma ressalva de A (o servidor é o AMS); os outros módulos não têm AMS no meio.
+            ressalva: if ne.modulo() == Module::A.tag() {
+                "mede a conexão com o servidor AMS; o alcance até a OLT (AMS → NE) é o segundo passo da Fase 2"
+            } else {
+                "mede a conexão com o servidor de gerência desta fonte; não comprova que a OLT responde em rede"
+            }
+            .to_string(),
         }),
         outro => Err(format!("test_connectivity devolveu {}", outro.tipo())),
     }
@@ -1549,12 +1558,9 @@ mod testes {
             let c = conectividade_de(&app, &f.id).expect("test_connectivity no mock");
             assert!(c.alcancou_servidor, "{}", f.id);
             assert_eq!(c.modulo, f.modulo, "a resposta vem do módulo da própria fonte");
-            // SPEC §3.3 (P3): em A não se afirma que a OLT responde — a ressalva é obrigatória.
-            assert!(
-                c.ressalva.contains("AMS") && c.ressalva.contains("OLT"),
-                "ressalva tem de dizer que mede o AMS e não a OLT: {}",
-                c.ressalva
-            );
+            // SPEC §3.3 (P3): não se afirma que a OLT responde; o AMS só existe no módulo A.
+            assert!(c.ressalva.contains("OLT"), "{}: {}", f.id, c.ressalva);
+            assert_eq!(c.ressalva.contains("AMS"), f.modulo == "A", "{}: {}", f.id, c.ressalva);
             assert!(c.latencia_ms.is_some(), "o mock devolve latência em ms");
         }
     }
@@ -1664,5 +1670,154 @@ mod testes {
         app.nes.write().unwrap().push(ne_ao_vivo());
         let erro = exportar_inventario_de(&app, "ne-teste").expect_err("ao vivo recusa");
         assert!(erro.contains("varrer") && erro.contains("R1"), "{erro}");
+    }
+
+    // ---------- a listagem de cada lab, da fonte ao detalhe (contagens das fixtures) ----------
+
+    /// O que a fixture de um lab contém — a régua do que o app tem de listar.
+    struct Lab {
+        rotulo: &'static str,
+        modulo: &'static str,
+        olt: &'static str,
+        modelo: &'static str,
+        /// (porta, tecnologia, admin up, split, ONUs) — todas em rack 1, subrack 1, slot 1.
+        pons: &'static [(u8, &'static str, bool, u8, usize)],
+        /// online, offline, los, com hora de queda, com MAC.
+        estados: [usize; 5],
+        perfis: &'static [(&'static str, usize)],
+        alarmes: usize,
+        opticas: usize,
+        operacionais: usize,
+    }
+
+    const LABS: [Lab; 3] = [
+        Lab {
+            rotulo: "lab-nokia-7360",
+            modulo: "A",
+            olt: "olt-7360-1",
+            modelo: "7360 ISAM FX-8",
+            pons: &[(1, "gpon", true, 128, 11)],
+            estados: [11, 0, 0, 0, 0],
+            perfis: &[("bandwidth", 12), ("line", 4)],
+            alarmes: 1,
+            opticas: 1,
+            operacionais: 1,
+        },
+        Lab {
+            rotulo: "lab-ma5800",
+            modulo: "C",
+            olt: "olt-ma5800-1",
+            modelo: "MA5800-X7",
+            pons: &[(1, "gpon", true, 128, 2), (2, "gpon", true, 64, 0)],
+            estados: [1, 0, 1, 2, 1],
+            perfis: &[("line", 1), ("dba", 1), ("onu_type", 1)],
+            alarmes: 1,
+            opticas: 0,
+            operacionais: 0,
+        },
+        Lab {
+            rotulo: "lab-ma5600t",
+            modulo: "C",
+            olt: "olt-ma5600t-1",
+            modelo: "MA5600T",
+            pons: &[(1, "gpon", true, 64, 3), (2, "epon", false, 32, 0)],
+            estados: [1, 1, 1, 2, 2],
+            perfis: &[("line", 1), ("dba", 1), ("onu_type", 1)],
+            alarmes: 2,
+            opticas: 0,
+            operacionais: 0,
+        },
+    ];
+
+    #[test]
+    fn cada_lab_lista_da_fonte_ao_detalhe_da_onu() {
+        let app = app();
+        let fontes = fontes_de(&app);
+        assert_eq!(
+            fontes.iter().map(|f| f.rotulo.as_str()).collect::<Vec<_>>(),
+            LABS.map(|l| l.rotulo),
+            "os três labs, nesta ordem"
+        );
+
+        for (f, lab) in fontes.iter().zip(&LABS) {
+            let n = lab.rotulo;
+            assert_eq!((f.modulo.as_str(), f.conectada, f.ao_vivo), (lab.modulo, true, false), "{n}");
+
+            let olts = olts_de(&app, &f.id).unwrap();
+            assert_eq!(olts.len(), 1, "{n}");
+            assert_eq!((olts[0].id.as_str(), olts[0].modelo.as_str()), (lab.olt, lab.modelo), "{n}");
+
+            let pons = pons_de(&app, &f.id, lab.olt).unwrap();
+            let lidas: Vec<_> = pons
+                .iter()
+                .map(|p| (p.porta, p.tecnologia.to_lowercase(), p.admin_up, p.split_ratio, p.onus as usize))
+                .collect();
+            let esperadas: Vec<_> =
+                lab.pons.iter().map(|p| (p.0, p.1.to_string(), p.2, p.3, p.4)).collect();
+            assert_eq!(lidas, esperadas, "{n}: PONs");
+
+            let mut onus = Vec::new();
+            for p in &pons {
+                assert_eq!((p.rack, p.subrack, p.slot), (1, 1, 1), "{n}");
+                let pag = onus_da_pon(&app, &f.id, lab.olt, Some((1, 1, 1, p.porta)), None, OrdemOnu::Sn)
+                    .unwrap();
+                assert_eq!(pag.total, p.onus as usize, "{n} PON {}", p.rotulo);
+                assert_eq!(pag.itens.len(), pag.total, "{n}: página cortada");
+                assert_eq!(pag.modulo, lab.modulo, "{n}");
+                onus.extend(pag.itens);
+            }
+
+            let de_estado = |e: &str| onus.iter().filter(|o| o.estado.eq_ignore_ascii_case(e)).count();
+            assert_eq!(
+                [
+                    de_estado("online"),
+                    de_estado("offline"),
+                    de_estado("los"),
+                    onus.iter().filter(|o| o.ultima_queda.is_some()).count(),
+                    onus.iter().filter(|o| o.mac.is_some()).count(),
+                ],
+                lab.estados,
+                "{n}: online, offline, los, com queda, com MAC"
+            );
+
+            let (mut opticas, mut operacionais) = (0, 0);
+            for o in &onus {
+                let d = onu_de(&app, &f.id, &o.id).unwrap();
+                assert_eq!((&d.sn, &d.nome, &d.mac, d.olt.as_str()), (&o.sn, &o.nome, &o.mac, lab.olt));
+                assert_eq!(modo_auth_de(&app, &f.id, &o.id).unwrap().modo, "sn", "{n}");
+                assert_eq!(busca_de(&app, &f.id, "sn", &o.sn).unwrap().itens[0].id, o.id, "{n}");
+                opticas += usize::from(optica_de(&app, &f.id, &o.id).is_ok());
+                operacionais += usize::from(operacional_de(&app, &f.id, &o.id).is_ok());
+            }
+            assert_eq!((opticas, operacionais), (lab.opticas, lab.operacionais), "{n}");
+
+            for (tipo, qtd) in lab.perfis {
+                let itens = perfis_de(&app, &f.id, tipo).unwrap();
+                assert_eq!(itens.len(), *qtd, "{n}: perfis {tipo}");
+                let p = perfil_de(&app, &f.id, tipo, &itens[0].nome).unwrap();
+                assert_eq!(p.tipo, *tipo, "{n}");
+            }
+            let alarmes = alarmes_de(&app, &f.id, None).unwrap();
+            assert_eq!(alarmes.len(), lab.alarmes, "{n}: alarmes");
+            assert!(alarmes.iter().all(|a| a.ne == lab.olt), "{n}: alarme de outro lab");
+        }
+    }
+
+    /// Os três labs têm a PON 1/1/1/1: quem guarda a listagem precisa da fonte na chave, e uma
+    /// fonte nunca pode responder pela OLT de outra.
+    #[test]
+    fn pon_de_mesmo_caminho_nao_mistura_labs() {
+        let app = app();
+        let mut vistas = std::collections::BTreeSet::new();
+        for (f, lab) in fontes_de(&app).iter().zip(&LABS) {
+            let pag = onus_da_pon(&app, &f.id, lab.olt, Some((1, 1, 1, 1)), None, OrdemOnu::Sn).unwrap();
+            for o in pag.itens {
+                assert!(vistas.insert(o.sn.clone()), "{}: SN de outro lab: {}", lab.rotulo, o.sn);
+            }
+            for outro in LABS.iter().filter(|x| x.olt != lab.olt) {
+                assert!(pons_de(&app, &f.id, outro.olt).is_err(), "{} serviu {}", lab.rotulo, outro.olt);
+            }
+        }
+        assert_eq!(vistas.len(), 16, "11 + 2 + 3");
     }
 }

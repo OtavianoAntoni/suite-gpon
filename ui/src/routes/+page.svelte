@@ -44,6 +44,9 @@
 		contar,
 		ordenarPorQueda,
 		rotuloDoFiltro,
+		chaveOlt,
+		chavePon,
+		tiposDePerfil,
 		FILTROS_BLOQUEADOS,
 		FILTROS_PON,
 		type FiltroPon
@@ -141,7 +144,7 @@
 
 	/** ONUs da PON selecionada — já vêm de `list_onus` em `abrirPon` (nada de chamada nova). */
 	let onusDaPon = $derived(
-		ponSel ? (onus[caminhoPon(ponSel.rack, ponSel.subrack, ponSel.slot, ponSel.porta)] ?? []) : []
+		ponSel && fonteSel ? (onus[chavePon(fonteSel.id, ponSel)] ?? []) : []
 	);
 
 	let onusFiltradas = $derived(ordenarPorQueda(aplicarFiltroPon(onusDaPon, filtroPon)));
@@ -170,7 +173,7 @@
 	// ---------- leituras por fonte / ONU ----------
 	let conexoes = $state<Record<string, { testando: boolean; dto?: ConectividadeDto; erro?: string }>>({});
 	let exportacoes = $state<Record<string, { exportando: boolean; dto?: InventarioDto; erro?: string }>>({});
-	let tipoPerfil = $state<'bandwidth' | 'line'>('bandwidth');
+	let tipoPerfil = $state('bandwidth');
 	let perfis = $state<{ chave: string; lendo: boolean; itens?: PerfilDto[]; erro?: string } | null>(null);
 	let modoAutenticacao = $state<{ chave: string; lendo: boolean; dto?: ModoAuthDto; erro?: string } | null>(null);
 	let chavePerfis = $derived(`${fonteSel?.id}|${tipoPerfil}`);
@@ -470,7 +473,7 @@
 				const olts = oltas[fontes[0].id] ?? [];
 				if (olts.length) {
 					await abrirOlt(olts[0]);
-					const lista = pons[olts[0].id] ?? [];
+					const lista = pons[chaveOlt(fontes[0].id, olts[0].id)] ?? [];
 					if (lista.length) await abrirPon(lista[0]);
 				}
 			}
@@ -481,8 +484,42 @@
 		}
 	});
 
-	async function abrirFonte(f: Fonte) {
+	/** Trocar de fonte descarta a seleção: PON, ONU, busca e alarmes da anterior não valem na nova. */
+	function selecionarFonte(f: Fonte) {
+		const trocou = fonteSel?.id !== f.id;
 		fonteSel = f;
+		if (!tiposDePerfil(f.modulo).includes(tipoPerfil)) tipoPerfil = tiposDePerfil(f.modulo)[0];
+		if (!trocou) return;
+		limparSelecao();
+		if (area === 'alarmes') void carregarAlarmes();
+	}
+
+	function limparSelecao() {
+		oltSel = null;
+		ponSel = null;
+		onuSel = null;
+		oltDetalhe = null;
+		massiva = null;
+		busca = null;
+		erroBusca = null;
+		alarmes = [];
+		alarmesModulo = undefined;
+		perfis = null;
+		perfilDetalhe = null;
+		modoAutenticacao = null;
+		pedidoOptica++;
+		optica = null;
+		pedidoOperacional++;
+		operacional = null;
+		previa = null;
+		confirmacao = null;
+		erroEscrita = null;
+		editandoDesc = false;
+		mostrandoAutorizar = false;
+	}
+
+	async function abrirFonte(f: Fonte) {
+		selecionarFonte(f);
 		aberto[f.id] = true;
 		if (oltas[f.id]) return;
 		try {
@@ -524,34 +561,41 @@
 
 	async function abrirOlt(o: Olt) {
 		oltSel = o;
-		aberto[o.id] = true;
+		const fonte = fonteSel!.id;
+		const chave = chaveOlt(fonte, o.id);
+		aberto[chave] = true;
 		ponSel = null;
 		onuSel = null;
 		massiva = null;
 		oltDetalhe = null;
 		// `get_olt_info` é operação canônica própria: não lemos campo extra direto do mock.
 		ponte!
-			.detalheOlt(fonteSel?.id ?? '', o.id)
-			.then((d: OltDetalhe) => (oltDetalhe = d))
+			.detalheOlt(fonte, o.id)
+			.then((d: OltDetalhe) => {
+				// Resposta atrasada de outra OLT não pode aparecer sob esta.
+				if (oltSel?.id === d.id && fonteSel?.id === fonte) oltDetalhe = d;
+			})
 			.catch((e: unknown) => registrar(`detalhe da OLT ${o.id}: ${e}`, 'erro'));
-		if (pons[o.id]) return;
+		if (pons[chave]) return;
 		try {
-			pons[o.id] = await ponte!.pons(fonteSel!.id, o.id);
-			registrar(`${o.id}: ${pons[o.id].length} PON(s)`);
+			pons[chave] = await ponte!.pons(fonte, o.id);
+			registrar(`${o.id}: ${pons[chave].length} PON(s)`);
 		} catch (e) {
 			registrar(`falha ao listar PONs: ${e}`, 'erro');
 		}
 	}
 
-	async function abrirPon(p: Pon) {
+	async function abrirPon(p: Pon, olt?: Olt) {
+		if (olt) oltSel = olt;
 		ponSel = p;
 		onuSel = null;
 		filtroPon = 'todas';
 		area = 'inventario';
-		const chave = caminhoPon(p.rack, p.subrack, p.slot, p.porta);
+		const fonte = fonteSel!.id;
+		const chave = chavePon(fonte, p);
 		if (!onus[chave]) {
 			try {
-				const pagina = await ponte!.onus(fonteSel!.id, p.olt, {
+				const pagina = await ponte!.onus(fonte, p.olt, {
 					rack: p.rack,
 					subrack: p.subrack,
 					slot: p.slot,
@@ -630,8 +674,10 @@
 		area = 'alarmes';
 		if (!ponte || !fonteSel || alarmes.length) return;
 		try {
-			const modulo = fonteSel.modulo;
-			alarmes = await ponte.alarmes(fonteSel.id);
+			const { id, modulo } = fonteSel;
+			const itens = await ponte.alarmes(id);
+			if (fonteSel?.id !== id) return;
+			alarmes = itens;
 			alarmesModulo = modulo;
 			registrar(`alarmes ativos: ${alarmes.length}`);
 		} catch (e) {
@@ -847,42 +893,18 @@
 
 	/** Joga fora o que a tela leu de uma fonte (removida ou recadastrada). */
 	function esquecerLeituras(id: string) {
-		const selecionada = fonteSel?.id === id;
-		for (const o of oltas[id] ?? []) {
-			delete pons[o.id];
-			delete aberto[o.id];
+		const prefixo = chaveOlt(id, '');
+		for (const cache of [pons, onus, aberto]) {
+			for (const k of Object.keys(cache)) if (k.startsWith(prefixo)) delete cache[k];
 		}
 		delete oltas[id];
-		// O cache de ONUs é por caminho da PON, sem a fonte: só sobrevive a PON aberta em outra fonte.
-		const atual =
-			!selecionada && ponSel
-				? caminhoPon(ponSel.rack, ponSel.subrack, ponSel.slot, ponSel.porta)
-				: null;
-		onus = atual && onus[atual] ? { [atual]: onus[atual] } : {};
 		delete conexoes[id];
 		delete exportacoes[id];
-		busca = null;
-		erroBusca = null;
-		alarmes = [];
-		alarmesModulo = undefined;
-		if (!selecionada) return;
-		oltSel = null;
-		ponSel = null;
-		onuSel = null;
-		oltDetalhe = null;
-		massiva = null;
-		perfis = null;
-		perfilDetalhe = null;
-		modoAutenticacao = null;
-		pedidoOptica++;
-		optica = null;
-		pedidoOperacional++;
-		operacional = null;
-		previa = null;
-		confirmacao = null;
-		erroEscrita = null;
-		editandoDesc = false;
-		mostrandoAutorizar = false;
+		if (fonteSel?.id === id) limparSelecao();
+		else {
+			busca = null;
+			erroBusca = null;
+		}
 	}
 
 	/** Apaga cadastro e senha. Só mexe na tela depois que o núcleo confirmar. */
@@ -918,11 +940,10 @@
 		try {
 			const f = await ponte.reconectarFonteAoVivo(id);
 			// cache da fonte cai junto: sessão nova pode ver inventário diferente
-			delete oltas[id];
-			delete pons[f.id];
-			oltas = { ...oltas };
-			pons = { ...pons };
+			const reabrir = fonteSel?.id === id;
+			esquecerLeituras(id);
 			fontes = await ponte.fontes();
+			if (reabrir) await abrirFonte(f);
 			registrar(`fonte '${f.rotulo}' reconectada`);
 		} catch (e) {
 			fontes = await ponte.fontes();
@@ -932,9 +953,8 @@
 
 	/** Relê a PON no NE ao vivo (o cache da tela pode estar velho). */
 	async function recarregarPon() {
-		if (!ponte || !ponSel) return;
-		const chave = caminhoPon(ponSel.rack, ponSel.subrack, ponSel.slot, ponSel.porta);
-		delete onus[chave];
+		if (!ponte || !ponSel || !fonteSel) return;
+		delete onus[chavePon(fonteSel.id, ponSel)];
 		onus = { ...onus };
 		await abrirPon(ponSel);
 	}
@@ -1010,7 +1030,9 @@
 
 		<div class="modulos" aria-label="Origem dos comandos">
 			{#each ['A', 'B', 'C', 'D'] as m}
-				<span class="modulo" class:ativo={m === 'A'} title={m === 'A' ? 'mock-ne-nokia (Fase 1 · piloto A)' : 'sem fonte configurada'}>
+				{@const rotulos = fontes.filter((f) => f.conectada && f.modulo === m).map((f) => f.rotulo)}
+				{@const ativo = rotulos.length > 0 || (m === 'A' && !!servidorNm?.conectada)}
+				<span class="modulo" class:ativo title={rotulos.join(', ') || (ativo ? 'servidor AMS' : 'sem fonte conectada')}>
 					{m}
 				</span>
 			{/each}
@@ -1214,20 +1236,21 @@
 										<li>
 											<button
 												class="no n2"
-												class:sel={vista === 'fonte' && oltSel?.id === o.id}
+												class:sel={vista === 'fonte' && fonteSel?.id === f.id && oltSel?.id === o.id}
 												onclick={() => {
 													vista = 'fonte';
+													selecionarFonte(f);
 													abrirOlt(o);
 												}}
-												aria-expanded={!!aberto[o.id]}
+												aria-expanded={!!aberto[chaveOlt(f.id, o.id)]}
 											>
-												<span class="seta">{aberto[o.id] ? '▾' : '▸'}</span>
+												<span class="seta">{aberto[chaveOlt(f.id, o.id)] ? '▾' : '▸'}</span>
 												<span class="rotulo">{o.modelo}</span>
 												<span class="meta">{o.ip}</span>
 											</button>
-											{#if aberto[o.id]}
+											{#if aberto[chaveOlt(f.id, o.id)]}
 												<ul>
-													{#each hierarquia(pons[o.id] ?? []) as r (r.rack)}
+													{#each hierarquia(pons[chaveOlt(f.id, o.id)] ?? []) as r (r.rack)}
 														<li>
 															<button class="no n3"><span class="seta">▾</span><span class="rotulo">Rack {r.rack}</span></button>
 															<ul>
@@ -1243,19 +1266,20 @@
 																							<li>
 																								<button
 																									class="no n6"
-																									class:sel={ponSel?.rotulo === p.rotulo && ponSel?.olt === p.olt}
+																									class:sel={fonteSel?.id === f.id && ponSel?.rotulo === p.rotulo && ponSel?.olt === p.olt}
 																									onclick={() => {
 																										vista = 'fonte';
-																										abrirPon(p);
+																										selecionarFonte(f);
+																										abrirPon(p, o);
 																									}}
 																								>
 																									<span class="seta">·</span>
 																									<span class="rotulo">PON {p.rotulo}</span>
-																									{#if !aoVivo}<span class="meta">{p.onus} ONU</span>{/if}
+																									{#if !f.ao_vivo}<span class="meta">{p.onus} ONU</span>{/if}
 																								</button>
-																								{#if ponSel?.rotulo === p.rotulo && ponSel?.olt === p.olt}
+																								{#if fonteSel?.id === f.id && ponSel?.rotulo === p.rotulo && ponSel?.olt === p.olt}
 																									<ul>
-																										{#each (onus[caminhoPon(p.rack, p.subrack, p.slot, p.porta)] ?? []).slice(0, 8) as u (u.id)}
+																										{#each onusDaPon.slice(0, 8) as u (u.id)}
 																											<li>
 																												<button class="no n7" class:sel={onuSel?.id === u.id} onclick={() => verOnu(u)}>
 																													<span class="seta">·</span>
@@ -1264,6 +1288,9 @@
 																												</button>
 																											</li>
 																										{/each}
+																										{#if onusDaPon.length > 8}
+																											<li class="mais">+{onusDaPon.length - 8} ONU(s) na tabela</li>
+																										{/if}
 																									</ul>
 																								{/if}
 																							</li>
@@ -1473,6 +1500,13 @@
 				{:else if ponSel && !onuSel}
 					<header class="cabecalho">
 						<h1>PON {ponSel.rotulo} · {oltSel?.modelo ?? ponSel.olt}</h1>
+						{#if !aoVivo}
+							<span class="meta">
+								{ponSel.tecnologia} · {ponSel.admin_up ? 'admin up' : 'admin down'}{ponSel.split_ratio
+									? ` · split 1:${ponSel.split_ratio}`
+									: ''}
+							</span>
+						{/if}
 						<div class="controles">
 							{#if aoVivo}
 								<button onclick={recarregarPon}>recarregar a PON</button>
@@ -1530,7 +1564,7 @@
 							</div>
 						</div>
 
-						{#if !massiva.clusters.length}
+						{#if !massiva.clusters.length && massiva.sem_hora > 0}
 							<p class="vazio">
 								este NE não informou hora de queda para nenhuma ONU desta PON — não há como agrupar.
 							</p>
@@ -1631,7 +1665,7 @@
 										<td>{o.ultima_queda ? horaCurta(o.ultima_queda) : 'não informado'}</td>
 										<td>{o.ultimo_up ? horaCurta(o.ultimo_up) : 'não informado'}</td>
 										<td>{o.motivo_queda ?? 'não informado'}</td>
-										<td>{o.distancia_m ?? '—'}</td>
+										<td>{o.distancia_m ?? 'não informado'}</td>
 									</tr>
 								{/each}
 							</tbody>
@@ -1648,8 +1682,10 @@
 							<div><dt>Alias</dt><dd>{onuSel.nome || '—'}</dd></div>
 							<div><dt>SN</dt><dd class="mono">{onuSel.sn}</dd></div>
 							<div><dt>Running Status</dt><dd>{onuSel.estado}</dd></div>
-							<div><dt>Terminal Type</dt><dd>{onuSel.modelo_hw}</dd></div>
-							<div><dt>Software Version</dt><dd>{onuSel.modelo_sw}</dd></div>
+							<div><dt>Terminal Type</dt><dd>{onuSel.modelo_hw || 'não informado'}</dd></div>
+							<div><dt>Software Version</dt><dd>{onuSel.modelo_sw || 'não informado'}</dd></div>
+						<div><dt>Vendor</dt><dd>{onuSel.vendor || 'não informado'}</dd></div>
+						<div><dt>MAC</dt><dd class="mono">{onuSel.mac || 'não informado'}</dd></div>
 							<div><dt>Ranging Value (m)</dt><dd>{onuSel.distancia_m ?? 'não informado'}</dd></div>
 							<div><dt>PON</dt><dd>{caminhoPon(onuSel.rack, onuSel.subrack, onuSel.slot, onuSel.porta)}</dd></div>
 							<div><dt>descrição</dt><dd>{onuSel.descricao || '—'}</dd></div>
@@ -1869,8 +1905,7 @@
 						<label>
 							tipo
 							<select bind:value={tipoPerfil}>
-								<option value="bandwidth">bandwidth</option>
-								<option value="line">line</option>
+								{#each tiposDePerfil(fonteSel?.modulo) as t (t)}<option value={t}>{t}</option>{/each}
 							</select>
 						</label>
 						<button onclick={listarPerfis} disabled={!fonteSel || (perfis?.chave === chavePerfis && perfis.lendo)}>
@@ -2173,6 +2208,12 @@
 	.areas button.ativo {
 		color: var(--cor-texto);
 		box-shadow: inset 0 -2px 0 var(--cor-acento);
+	}
+
+	.arvore .mais {
+		padding: 0 8px 0 24px;
+		font-size: 11px;
+		color: var(--cor-texto-suave);
 	}
 
 	.nav-rotulo {

@@ -14,6 +14,7 @@
 //! - **R1:** busca de ONT só dentro de uma OLT escolhida (`neId`); não existe aqui leitura que
 //!   liste as ONTs de um NE.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
@@ -104,6 +105,8 @@ pub trait SessaoAms: Send {
     fn buscar_serial_servidor(&mut self, serial: &str) -> Result<Vec<Achado>, Erro>;
     fn buscar_alias(&mut self, ne_id: i64, trecho: &str) -> Result<Vec<Achado>, Erro>;
     fn detalhar_ont(&mut self, moid: &str) -> Result<Vec<Achado>, Erro>;
+    /// `neId` do NE dono do agente (`elementNr` do `moid`).
+    fn ne_do_agente(&mut self, element_nr: u32) -> Result<Option<i64>, Erro>;
     /// `false` = a conexão caiu; a sessão tem de ser descartada.
     fn viva(&self) -> bool;
     fn certificado(&self) -> String;
@@ -124,6 +127,9 @@ impl SessaoAms for Cliente {
     }
     fn detalhar_ont(&mut self, moid: &str) -> Result<Vec<Achado>, Erro> {
         Cliente::detalhar_ont(self, moid)
+    }
+    fn ne_do_agente(&mut self, element_nr: u32) -> Result<Option<i64>, Erro> {
+        Cliente::ne_do_agente(self, element_nr)
     }
     fn viva(&self) -> bool {
         Cliente::viva(self)
@@ -161,6 +167,8 @@ struct Conexao {
     sessao: Option<Box<dyn SessaoAms>>,
     /// Lista de OLTs da sessão atual (uma leitura por sessão).
     nes: Option<Vec<NeAms>>,
+    /// `elementNr` → `neId` já perguntados nesta sessão.
+    agentes: HashMap<u32, Option<i64>>,
     /// A sessão caiu e a tentativa automática de reabrir ainda não foi gasta.
     caiu: bool,
 }
@@ -329,6 +337,7 @@ impl FontesAms {
                 let motivo = format!("a sessão com o AMS caiu ou expirou ({e})");
                 conexao.sessao = None;
                 conexao.nes = None;
+                conexao.agentes.clear();
                 conexao.caiu = !matches!(e, Erro::Recusado(_));
                 f.marcar(false, Some(motivo.clone()));
                 Err(format!("{motivo} — repita a operação ou use \"reconectar\""))
@@ -350,6 +359,41 @@ impl FontesAms {
         Ok(nes)
     }
 
+    /// Nome da OLT de cada achado da busca no servidor, na ordem deles: `elementNr` (id do agente)
+    /// → `neId` → nome. Uma leitura por agente ainda não visto na sessão. É complemento: sem
+    /// resposta o item fica como veio e a busca não falha; no primeiro erro para, para não reabrir
+    /// sessão no meio da busca.
+    fn olts_dos_achados(
+        &self,
+        f: &FonteAms,
+        conexao: &mut Conexao,
+        cofre: &dyn Cofre,
+        achados: &mut [Achado],
+    ) -> Vec<Option<String>> {
+        let mut nomes = vec![None; achados.len()];
+        for (achado, nome) in achados.iter_mut().zip(&mut nomes) {
+            let Some(agente) = achado.moid.as_ref().map(|m| m.element_nr) else {
+                continue;
+            };
+            let ne_id = match conexao.agentes.get(&agente) {
+                Some(&conhecido) => conhecido,
+                None => {
+                    let lido = self.na_sessao(f, conexao, cofre, |s| s.ne_do_agente(agente));
+                    let Ok(lido) = lido else { break };
+                    conexao.agentes.insert(agente, lido);
+                    lido
+                }
+            };
+            let Some(ne_id) = ne_id else { continue };
+            achado.ne_id = Some(ne_id.to_string());
+            let Ok(nes) = self.nes(f, conexao, cofre) else {
+                break;
+            };
+            *nome = nes.into_iter().find(|n| n.ne_id == ne_id).map(|n| n.nome);
+        }
+        nomes
+    }
+
     /// Fecha as sessões (saída do app). Fonte no meio de uma chamada é deixada para o SO fechar,
     /// para a saída não travar.
     pub fn encerrar(&self) {
@@ -357,6 +401,7 @@ impl FontesAms {
             if let Ok(mut c) = f.conexao.try_lock() {
                 c.sessao = None;
                 c.nes = None;
+                c.agentes.clear();
                 c.caiu = false;
                 f.marcar(false, None);
             }
@@ -423,6 +468,8 @@ pub struct OltAmsDto {
 pub struct OntAmsDto {
     pub origem: &'static str,
     pub ne_id: Option<i64>,
+    /// Nome da OLT achado pelo `elementNr` (só na busca do servidor).
+    pub olt: Option<String>,
     /// `friendlyName` do AMS, como veio.
     pub nome_amigavel: Option<String>,
     /// `LT4 · PON 1 · ONT 122 (1/1/4/1/122)`, tirado do `friendlyName`.
@@ -477,6 +524,7 @@ fn ont_dto(a: &Achado) -> OntAmsDto {
     OntAmsDto {
         origem: ORIGEM,
         ne_id: a.ne_id.as_deref().and_then(|n| n.parse().ok()),
+        olt: None,
         nome_amigavel: a.nome_amigavel.clone(),
         caminho: a.nome_amigavel.as_deref().and_then(caminho_legivel),
         moid: a.moid.as_ref().map(|m| m.texto.clone()),
@@ -699,7 +747,7 @@ impl Aplicacao {
 
         let f = self.ams.achar(fonte)?;
         let cofre = self.cofre.as_ref();
-        let (olt, achados) = self.na_fonte(&f, |conexao| match ne_id {
+        let (olt, achados, olts) = self.na_fonte(&f, |conexao| match ne_id {
             Some(ne_id) => {
                 let olt = self
                     .ams
@@ -714,15 +762,20 @@ impl Aplicacao {
                         s.buscar_alias(ne_id, &valor)
                     }
                 })?;
-                Ok((Some(olt.nome), achados))
+                Ok((Some(olt.nome), achados, Vec::new()))
             }
             None => {
-                let achados = self
+                let mut achados = self
                     .ams
                     .na_sessao(&f, conexao, cofre, |s| s.buscar_serial_servidor(&valor))?;
-                Ok((None, achados))
+                let olts = self.ams.olts_dos_achados(&f, conexao, cofre, &mut achados);
+                Ok((None, achados, olts))
             }
         })?;
+        let mut itens: Vec<OntAmsDto> = achados.iter().map(ont_dto).collect();
+        for (item, nome) in itens.iter_mut().zip(olts) {
+            item.olt = nome;
+        }
         Ok(BuscaAmsDto {
             origem: ORIGEM,
             ne_id,
@@ -730,7 +783,7 @@ impl Aplicacao {
             criterio: criterio.to_string(),
             valor,
             no_teto: achados.len() >= cliente::MAX_ACHADOS as usize,
-            itens: achados.iter().map(ont_dto).collect(),
+            itens,
         })
     }
 
@@ -763,6 +816,10 @@ mod testes {
         sem_rede: bool,
         /// A próxima leitura falha derrubando a conexão.
         derrubar: bool,
+        /// A busca no servidor devolve o que o `findCustomers` dá: só o `moid`.
+        so_moid: bool,
+        /// O AMS recusa o `findAgentParent`.
+        sem_pai: bool,
     }
 
     struct Falsa {
@@ -818,7 +875,29 @@ mod testes {
         }
         fn buscar_serial_servidor(&mut self, serial: &str) -> Result<Vec<Achado>, Erro> {
             self.registrar(format!("servidor {serial}"))?;
-            Ok(vec![achado()])
+            if !self.roteiro.lock().unwrap().so_moid {
+                return Ok(vec![achado()]);
+            }
+            // Duas ONTs do mesmo agente e uma de um agente sem NE.
+            Ok([149, 149, 7]
+                .into_iter()
+                .map(|element_nr| Achado {
+                    moid: Some(ams_jmx::moid::Moid {
+                        texto: format!("/elementNr={element_nr}/ontNr=1"),
+                        element_nr,
+                    }),
+                    nome_amigavel: None,
+                    ne_id: None,
+                    atributos: Vec::new(),
+                })
+                .collect())
+        }
+        fn ne_do_agente(&mut self, element_nr: u32) -> Result<Option<i64>, Erro> {
+            self.registrar(format!("agente {element_nr}"))?;
+            if self.roteiro.lock().unwrap().sem_pai {
+                return Err(Erro::Servidor("negado".into()));
+            }
+            Ok((element_nr == 149).then_some(9))
         }
         fn buscar_alias(&mut self, ne_id: i64, trecho: &str) -> Result<Vec<Achado>, Erro> {
             self.registrar(format!("alias {ne_id} {trecho}"))?;
@@ -1003,6 +1082,41 @@ mod testes {
             ["login a", "servidor TESTE0000001", "nes", "serial 9 TESTE0000001", "alias 9 cliente"]
         );
         assert!(app.detalhe_ont_ams("a", "/elementNr=1/ontNr=1").unwrap_err().contains("não devolveu"));
+    }
+
+    #[test]
+    fn busca_no_servidor_mostra_o_nome_da_olt_pelo_element_nr() {
+        let pasta = Pasta::nova("olt-do-agente");
+        let (app, r) = app(&pasta, &[]);
+        app.adicionar_fonte_ams(entrada("a", "ams.lab")).unwrap();
+        r.lock().unwrap().so_moid = true;
+
+        // Sem resposta do mapeamento a busca vale assim mesmo, com uma tentativa só.
+        r.lock().unwrap().sem_pai = true;
+        let b = app.buscar_ont_ams("a", None, "serial", "TESTE0000001").unwrap();
+        assert_eq!(b.itens.len(), 3);
+        assert!(b.itens.iter().all(|o| o.olt.is_none() && o.ne_id.is_none()));
+        assert_eq!(chamadas(&r), ["login a", "servidor TESTE0000001", "agente 149"]);
+
+        r.lock().unwrap().sem_pai = false;
+        r.lock().unwrap().chamadas.clear();
+        for _ in 0..2 {
+            let b = app.buscar_ont_ams("a", None, "serial", "TESTE0000001").unwrap();
+            let onde: Vec<_> = b.itens.iter().map(|o| (o.ne_id, o.olt.as_deref())).collect();
+            let olt = (Some(9), Some("OLT-TESTE"));
+            assert_eq!(onde, [olt, olt, (None, None)]);
+        }
+        // Uma pergunta por agente e uma lista de NEs por sessão.
+        assert_eq!(
+            chamadas(&r),
+            [
+                "servidor TESTE0000001",
+                "agente 149",
+                "nes",
+                "agente 7",
+                "servidor TESTE0000001"
+            ]
+        );
     }
 
     #[test]

@@ -14,7 +14,10 @@ import {
 	estadoNormalizado,
 	rotuloDoFiltro,
 	FILTROS_PON,
-	FILTROS_BLOQUEADOS
+	FILTROS_BLOQUEADOS,
+	chaveOlt,
+	chavePon,
+	tiposDePerfil
 } from '../src/lib/filtros.ts';
 
 let assercoes = 0;
@@ -23,6 +26,20 @@ function confere(nome, fn) {
 	assercoes++;
 	console.log(`  ok  ${nome}`);
 }
+
+// ---------- listagem por lab ----------
+confere('a mesma PON 1/1/1/1 em fontes diferentes não divide a lista de ONUs', () => {
+	const pon = { rack: 1, subrack: 1, slot: 1, porta: 1 };
+	const a = chavePon('lab-nokia-1', { olt: 'olt-7360-1', ...pon });
+	assert.notEqual(a, chavePon('lab-1', { olt: 'olt-ma5800-1', ...pon }));
+	assert.notEqual(a, chavePon('ne-vivo', { olt: 'olt-7360-1', ...pon }));
+	assert.ok(a.startsWith(chaveOlt('lab-nokia-1', '')));
+});
+
+confere('tipos de perfil seguem o módulo da fonte', () => {
+	assert.deepEqual(tiposDePerfil('A'), ['bandwidth', 'line']);
+	assert.deepEqual(tiposDePerfil('C'), ['line', 'dba', 'onu_type']);
+});
 
 // ---------- dados de teste ----------
 const base = {

@@ -87,8 +87,9 @@
 		untrack(limparBusca);
 	});
 
-	/** Onde a ONT está: nome do NE (quando o AMS manda), senão o `elementNr` do moid. */
+	/** Onde a ONT está: nome da OLT (resolvido ou vindo do AMS), senão o `elementNr` do moid. */
 	function ondeEsta(o: OntAms): string {
+		if (o.olt) return o.olt;
 		if (o.nome_amigavel) return o.nome_amigavel.split(':')[0];
 		const el = o.outros.find(([n]) => n === 'elementNr')?.[1];
 		if (el) return `NE interno ${el} (nome a mapear)`;

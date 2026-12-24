@@ -163,6 +163,8 @@ export type Onu = {
 	ultimo_up: string | null;
 	/** Motivo no vocabulário do NE ("LOS", "DyingGasp"). */
 	motivo_queda: string | null;
+	/** Ausente ou `null` = o NE não informou. */
+	mac?: string | null;
 };
 
 export type PaginaOnus = {
@@ -473,6 +475,8 @@ export type OltAms = {
 export type OntAms = {
 	origem: 'AMS';
 	ne_id: number | null;
+	/** Nome da OLT achado pelo `elementNr` (só na busca em todo o servidor). */
+	olt: string | null;
 	nome_amigavel: string | null;
 	/** Caminho legível (LT/PON/ONT), tirado do `friendlyName`. */
 	caminho: string | null;

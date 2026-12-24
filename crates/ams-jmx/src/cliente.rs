@@ -2,7 +2,8 @@
 //!
 //! **R1 no desenho:** as únicas leituras públicas são a lista de NEs (uma resposta curta, medida),
 //! a busca de ONT **dentro de um NE** por serial ou alias (`queryData` com `m_neIds` de um item e
-//! teto de resultados) e a leitura de **uma** ONT pelo id completo (`queryByMObjectId`). Não existe
+//! teto de resultados), o serial exato no servidor (`findCustomers`), o NE de **um** agente
+//! (`findAgentParent`) e a leitura de **uma** ONT pelo id completo (`queryByMObjectId`). Não existe
 //! aqui chamada que liste as ONTs de um NE.
 //!
 //! **Não medido ao vivo:** vários `invoke` no mesmo canal (é o que o cliente Java faz), o tempo de
@@ -248,6 +249,13 @@ impl<S: Read + Write> Cliente<S> {
             .into_iter()
             .map(de_ocorrencia)
             .collect())
+    }
+
+    /// `neId` do NE dono do agente `element_nr` (o `elementNr` de um `moid`). Uma leitura curta, de
+    /// um id só (`neListService.findAgentParent`, medido em 24/12/2026).
+    pub fn ne_do_agente(&mut self, element_nr: u32) -> Resultado<Option<i64>> {
+        let corpo = self.chamar(|c| ne::mensagem_pai(element_nr, c))?;
+        ne::ne_do_pai(&corpo)
     }
 
     /// ONTs do NE `ne_id` cujo alias 1 ou 2 contém o trecho. São duas consultas (a condição `OR`

@@ -91,6 +91,27 @@ export function contar(lista: readonly Onu[], f: FiltroPon): number {
 	return aplicarFiltroPon(lista, f).length;
 }
 
+/**
+ * Chave do que a tela guarda de uma OLT. A fonte entra porque duas fontes (os labs, ou um lab e um
+ * NE ao vivo) podem repetir id de OLT.
+ */
+export function chaveOlt(fonte: string, olt: string): string {
+	return `${fonte}|${olt}`;
+}
+
+/** Os labs têm todos a PON `1/1/1/1`: só o caminho físico misturaria a listagem de um no outro. */
+export function chavePon(
+	fonte: string,
+	p: { olt: string; rack: number; subrack: number; slot: number; porta: number }
+): string {
+	return `${chaveOlt(fonte, p.olt)}|${p.rack}/${p.subrack}/${p.slot}/${p.porta}`;
+}
+
+/** Tipos de perfil oferecidos por módulo: no 7360 (A) só `bandwidth` e `line` têm comando medido. */
+export function tiposDePerfil(modulo: string | undefined): readonly string[] {
+	return !modulo || modulo === 'A' ? ['bandwidth', 'line'] : ['line', 'dba', 'onu_type'];
+}
+
 export function rotuloDoFiltro(f: FiltroPon): string {
 	return FILTROS_PON.find((x) => x.id === f)?.rotulo ?? 'todas';
 }

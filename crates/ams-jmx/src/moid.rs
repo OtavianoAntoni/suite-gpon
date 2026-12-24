@@ -106,8 +106,8 @@ fn itens_do_recipiente(g: &Grafo, recipiente: Valor) -> Vec<Valor> {
 }
 
 /// Todos os itens têm de ser pares (ou a chave em texto, quando o recipiente é um mapa
-/// `chave → MObjectIdField`), e o primeiro tem de ser o `elementNr`.
-fn de_pares(g: &Grafo, recipiente: Valor) -> Option<Moid> {
+/// `chave → MObjectIdField`).
+fn pares_de(g: &Grafo, recipiente: Valor) -> Option<Vec<(String, String)>> {
     let mut pares = Vec::new();
     for item in itens_do_recipiente(g, recipiente) {
         if let Some(p) = par(g, item) {
@@ -117,6 +117,12 @@ fn de_pares(g: &Grafo, recipiente: Valor) -> Option<Moid> {
             return None;
         }
     }
+    Some(pares)
+}
+
+/// Id de ONT e afins: o primeiro par tem de ser o `elementNr`.
+fn de_pares(g: &Grafo, recipiente: Valor) -> Option<Moid> {
+    let pares = pares_de(g, recipiente)?;
     if pares.first()?.0 != PRIMEIRO {
         return None;
     }
@@ -134,6 +140,20 @@ fn de_pares(g: &Grafo, recipiente: Valor) -> Option<Moid> {
 fn unico(mut candidatos: impl Iterator<Item = Moid>) -> Option<Moid> {
     let primeiro = candidatos.next()?;
     candidatos.all(|m| m == primeiro).then_some(primeiro)
+}
+
+/// `neId` de um `MObjectId` de NE: **exatamente** um campo, `neNr` (`/neNr=81`, medido em
+/// 24/12/2026). Outra forma (grupo, agente, ONT) ou `null` dá `None`.
+pub fn ne_nr(g: &Grafo, id: Valor) -> Option<i64> {
+    let mut achados = g
+        .alcancaveis(id)
+        .into_iter()
+        .filter_map(|i| match pares_de(g, Valor::Ref(i))?.as_slice() {
+            [(nome, valor)] if nome == "neNr" => valor.parse::<i64>().ok(),
+            _ => None,
+        });
+    let primeiro = achados.next()?;
+    achados.all(|n| n == primeiro).then_some(primeiro)
 }
 
 /// Id canônico a partir do objeto `MObjectId`.

@@ -31,6 +31,9 @@ fn imprimir(ont: &OntAmsDto) {
     println!("  {}", ont.nome_amigavel.as_deref().unwrap_or("(sem friendlyName)"));
     println!("    caminho: {}", ont.caminho.as_deref().unwrap_or("?"));
     println!("    moid:    {}", ont.moid.as_deref().unwrap_or("?"));
+    if let Some(olt) = &ont.olt {
+        println!("    OLT:     {olt} (neId {})", ont.ne_id.unwrap_or_default());
+    }
     for (nome, valor) in [
         ("serial", &ont.serial),
         ("alias1", &ont.alias1),

@@ -10,16 +10,41 @@
 //! ```
 //!
 //! A chave interna é o `neId` do inventário, que **não** é o `elementNr` do `MObjectId`.
+//!
+//! O `elementNr` é o id do **agente** (no cliente, `Agent.getMObjectId()` monta `/elementNr=<id>` e
+//! `Ne.getMObjectId()` monta `/neNr=<id>`). `neListService.findAgentParent(Long)` devolve o NE do
+//! agente — medido ao vivo em 24/12/2026.
 
 use std::collections::BTreeSet;
 
 use crate::decodificar::decodificar;
-use crate::grafo::{Primitivo, Valor};
+use crate::grafo::{Grafo, Primitivo, Valor};
 use crate::modelo::Lista;
-use crate::Resultado;
+use crate::{jmx, moid, Resultado};
 
 pub const OBJETO: &str = "application.queries:service=neNameQueryService";
 pub const OPERACAO: &str = "getNeNamesCache";
+pub const OBJETO_LISTA: &str = "application.nemgr:service=neListService";
+pub const OPERACAO_PAI: &str = "findAgentParent";
+
+/// `invoke` de `findAgentParent` para **um** `elementNr`.
+pub fn mensagem_pai(element_nr: u32, correlacao: u32) -> Resultado<Vec<u8>> {
+    let agente = Valor::Caixa(Primitivo::Long(i64::from(element_nr)));
+    jmx::invocar_com_argumentos(
+        correlacao,
+        &mut Grafo::default(),
+        OBJETO_LISTA,
+        OPERACAO_PAI,
+        &[agente],
+        &["java.lang.Long"],
+    )
+}
+
+/// `neId` na resposta de [`OPERACAO_PAI`]. `None`: o pai não é um NE (ou não há).
+pub fn ne_do_pai(corpo: &[u8]) -> Resultado<Option<i64>> {
+    let (g, raiz) = decodificar(corpo)?;
+    Ok(moid::ne_nr(&g, raiz))
+}
 pub const CLASSE_CACHE: &str = "com.alcatel.axs.app.queries.NeNameCache";
 const CAMPO_CACHE: &str = "m_cache";
 
@@ -194,6 +219,49 @@ mod testes {
             }],
         });
         codificar(&g, raiz)
+    }
+
+    fn pai(campos: &[(&str, &str)]) -> Vec<u8> {
+        let mut g = Grafo::default();
+        let id = crate::argumentos::mobject_id(&mut g, campos);
+        codificar(&g, id)
+    }
+
+    #[test]
+    fn pai_do_agente_so_vale_se_for_um_ne() {
+        assert_eq!(ne_do_pai(&pai(&[("neNr", "9")])).unwrap(), Some(9));
+        for outro in [
+            &[("elementNr", "9")][..],
+            &[("nodeGroupNr", "9")][..],
+            &[("neNr", "9"), ("rackNr", "1")][..],
+        ] {
+            assert_eq!(ne_do_pai(&pai(outro)).unwrap(), None, "{outro:?}");
+        }
+        let nulo = codificar(&Grafo::default(), Valor::Nulo);
+        assert_eq!(ne_do_pai(&nulo).unwrap(), None);
+    }
+
+    #[test]
+    fn pedido_do_pai_leva_um_long_e_a_assinatura() {
+        let m = mensagem_pai(9, 2).unwrap();
+        for trecho in [OBJETO_LISTA, OPERACAO_PAI, "java.lang.Long"] {
+            assert!(
+                m.windows(trecho.len()).any(|j| j == trecho.as_bytes()),
+                "{trecho}"
+            );
+        }
+    }
+
+    /// Resposta real do `findAgentParent` (serializada pelo river do cliente), fora do repositório.
+    #[test]
+    fn resposta_medida_do_find_agent_parent() {
+        let arquivo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../suite-gpon-evidence/ams-enelement-20261224/resposta-4.bin");
+        let Ok(corpo) = std::fs::read(arquivo) else {
+            eprintln!("golden do findAgentParent ausente: teste não verificou nada");
+            return;
+        };
+        assert_eq!(ne_do_pai(&corpo).unwrap(), Some(81));
     }
 
     #[test]
