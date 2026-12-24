@@ -91,7 +91,7 @@
 	function ondeEsta(o: OntAms): string {
 		if (o.nome_amigavel) return o.nome_amigavel.split(':')[0];
 		const el = o.outros.find(([n]) => n === 'elementNr')?.[1];
-		if (el) return `NE elementNr ${el}`;
+		if (el) return `NE interno ${el} (nome a mapear)`;
 		return o.ne_id ? `NE ${o.ne_id}` : '—';
 	}
 

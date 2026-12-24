@@ -77,6 +77,23 @@ fn main() -> ExitCode {
     let resultado = (|| -> Result<(), String> {
         let olts = app.olts_ams_de("smoke")?;
         println!("listar_olts: {} NE(s)", olts.len());
+        // `--sn` sem `--ne`: busca por serial em TODO o servidor (findCustomers sem neIds).
+        if ne.is_none() {
+            if let Some(sn) = arg(&args, "--sn") {
+                let busca = app.buscar_ont_ams("smoke", None, "serial", &sn)?;
+                println!(
+                    "buscar_ont (serial) em todo o servidor: {} resultado(s){}",
+                    busca.itens.len(),
+                    if busca.no_teto { " (no teto)" } else { "" }
+                );
+                busca.itens.iter().for_each(imprimir);
+                if let Some(moid) = busca.itens.first().and_then(|o| o.moid.as_deref()) {
+                    println!("detalhe_ont:");
+                    imprimir(&app.detalhe_ont_ams("smoke", moid)?);
+                }
+                return Ok(());
+            }
+        }
         let Some(ne) = ne else {
             for o in &olts {
                 println!("  {} → {} ({})", o.ne_id, o.nome, o.regiao);

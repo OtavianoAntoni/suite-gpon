@@ -517,3 +517,27 @@ qualquer busca sem OLT. Agora:
 **Aberto / não testado:** a busca ampla não foi exercitada contra o AMS real por este código (o caminho é o
 medido em 23/12, mas quem rodou foi o PoC); o `friendlyName` no retorno do `findCustomers` não foi observado —
 por isso a tela cai no `elementNr` quando ele não vier; `elementNr` → `neId`/nome do NE segue sem mapeamento.
+
+---
+
+## 2026-12-24 (6) — busca por serial em todo o servidor AMS: **provada ao vivo** (1 sessão)
+
+Com o caminho real do app (`ams_smoke`, cofre em memória, 1 login, 1 sessão, fechada no fim), contra o AMS
+9.7 da rede (host interno):
+
+```
+login ok
+listar_olts: 57 NE(s)
+buscar_ont (serial) em todo o servidor: 1 resultado(s)
+    moid: /elementNr=149/rackNr=1/subrackNr=1/slotNr=6/portNr=1/ontNr=122
+    serial: <serial>   elementNr: 149
+detalhe_ont:
+    alias1: <designador do cliente>   locId: WILDCARD
+```
+
+- **Funciona**: serial → 1 ONT, sem escolher OLT, via `findCustomers` sem `neIds` (~segundos).
+- O `findCustomers` **não** devolve `friendlyName` — por isso a tela mostra `NE interno <elementNr> (nome a
+  mapear)`; o mapeamento `elementNr` → nome/`neId` do NE **continua aberto**.
+- Achado de passagem: o **detalhe por moid funciona** (devolveu `alias1`/`locId`), o que estava registrado como
+  "formato não medido" em `docs/DEMANDAS.md` — atualizar lá quando a próxima rodada tocar do canal AMS.
+- `ams_smoke --sn <serial>` sem `--ne` passa a exercitar exatamente esse caminho (antes só buscava dentro de um NE).
