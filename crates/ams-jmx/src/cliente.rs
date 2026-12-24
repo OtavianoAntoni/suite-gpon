@@ -37,6 +37,74 @@ pub const ATRIBUTOS_ONT: [&str; 4] = [
 /// Teto de resultados de uma busca.
 pub const MAX_ACHADOS: u32 = 20;
 
+/// Atributos SMA que a tela mostra com nome próprio **se vierem** (ordem = preferência). Estão na
+/// lista de `getSmaAttributes` deste AMS, mas **não** em [`ATRIBUTOS_ONT`]: pedi-los não foi medido.
+pub const ATRIBUTOS_IP_GERENCIA: [&str; 2] = ["gponOntIpHostIpAddress", "eponOntMngIpAddr"];
+pub const ATRIBUTOS_MAC: [&str; 2] = ["eponOntMacAddress", "eponOntMACAddressPseudo"];
+pub const ATRIBUTOS_AUTH_LOGICO: [&str; 2] = ["bponOntLogicalAuthID", "eponOntLogicalAuthID"];
+
+/// Família de um atributo SMA, só para agrupar na tela.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Familia {
+    Cadastro,
+    SipVoip,
+    Pots,
+    IpMac,
+    Resto,
+}
+
+impl Familia {
+    /// Ordem de exibição.
+    pub const TODAS: [Familia; 5] = [
+        Familia::Cadastro,
+        Familia::SipVoip,
+        Familia::Pots,
+        Familia::IpMac,
+        Familia::Resto,
+    ];
+
+    pub fn rotulo(self) -> &'static str {
+        match self {
+            Familia::Cadastro => "cadastro",
+            Familia::SipVoip => "SIP/VoIP",
+            Familia::Pots => "POTS",
+            Familia::IpMac => "IP/MAC",
+            Familia::Resto => "resto",
+        }
+    }
+
+    /// Pelo nome do atributo. Nome desconhecido cai em [`Familia::Resto`], nunca some.
+    pub fn de(atributo: &str) -> Familia {
+        let n = atributo.to_ascii_lowercase();
+        let tem = |trechos: &[&str]| trechos.iter().any(|t| n.contains(t));
+        // A ordem importa: `bponPotsPortSipUsername` é SIP, não POTS.
+        if tem(&["sip", "voip", "pricas", "accterminat", "eponvoice"]) {
+            Familia::SipVoip
+        } else if tem(&["pots"]) {
+            Familia::Pots
+        } else if tem(&["ipaddr", "ipaddress", "macaddress", "fdbuseraddress"]) {
+            Familia::IpMac
+        } else if tem(&[
+            "bponont",
+            "eponont",
+            "ontserial",
+            "discovont",
+            "subscriber",
+            "customerid",
+            "label",
+            "latitude",
+            "longitude",
+            "syslocation",
+            "hdminfo",
+            "cpeserial",
+        ]) {
+            Familia::Cadastro
+        } else {
+            Familia::Resto
+        }
+    }
+}
+
 const PRAZO_CONEXAO: Duration = Duration::from_secs(8);
 const PRAZO_RESPOSTA: Duration = Duration::from_secs(30);
 
@@ -307,6 +375,27 @@ mod testes {
     use std::cell::RefCell;
     use std::io::Cursor;
     use std::rc::Rc;
+
+    #[test]
+    fn familia_pelo_nome_do_atributo() {
+        for (nome, familia) in [
+            ("bponOntSubscriberLocId", Familia::Cadastro),
+            ("bponOntLogicalAuthID", Familia::Cadastro),
+            ("asamIfExtCustomerId", Familia::Cadastro),
+            ("bponPotsPortSipUsername", Familia::SipVoip),
+            ("VOIP_REGISTRAR", Familia::SipVoip),
+            ("gponVoipServiceClientIpAddr", Familia::SipVoip),
+            ("bponPotsPortCustomerInfo", Familia::Pots),
+            ("gponOntIpHostIpAddress", Familia::IpMac),
+            ("eponOntMngIpAddr", Familia::IpMac),
+            ("eponOntMacAddress", Familia::IpMac),
+            ("vlanMACAddressPseudo", Familia::IpMac),
+            ("elementNr", Familia::Resto),
+            ("atributoQueNaoExiste", Familia::Resto),
+        ] {
+            assert_eq!(Familia::de(nome), familia, "{nome}");
+        }
+    }
 
     #[test]
     fn serial_e_alias_sao_limpos_ou_recusados() {

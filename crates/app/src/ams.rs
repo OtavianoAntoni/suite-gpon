@@ -479,9 +479,28 @@ pub struct OntAmsDto {
     pub alias1: Option<String>,
     pub alias2: Option<String>,
     pub loc_id: Option<String>,
-    /// Atributos que não são os quatro acima.
+    /// Os três abaixo só vêm se o AMS os mandar: a consulta do app não os pede.
+    pub ip_gerencia: Option<String>,
+    pub mac: Option<String>,
+    pub auth_logico: Option<String>,
+    /// Atributos sem campo nomeado, na ordem do AMS.
     pub outros: Vec<(String, String)>,
+    /// Os mesmos de `outros`, por família (só as que têm algo).
+    pub grupos: Vec<GrupoAmsDto>,
+    /// O que este canal não entrega, dito na tela.
+    pub aviso_operacional: &'static str,
 }
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct GrupoAmsDto {
+    pub familia: &'static str,
+    pub atributos: Vec<(String, String)>,
+}
+
+/// Frase para óptica, estado operacional e motivo de queda. Fala **desta consulta**: se o AMS os dá
+/// por outro serviço ainda não foi medido (`docs/ONU-CAMPOS.md`).
+pub const SEM_OPERACIONAL: &str = "Rx/Tx, estado operacional e motivo de queda: o AMS não tem isso \
+     nesta consulta (cadastro SMA); esses dados vêm do NE (fonte ao vivo).";
 
 #[derive(Serialize, Debug)]
 pub struct BuscaAmsDto {
@@ -514,13 +533,52 @@ pub fn caminho_legivel(nome_amigavel: &str) -> Option<String> {
 }
 
 fn ont_dto(a: &Achado) -> OntAmsDto {
-    let valor = |nome: &str| {
-        a.atributos
-            .iter()
-            .find(|(n, _)| n == nome)
-            .map(|(_, v)| v.clone())
-            .filter(|v| !v.is_empty() && v != "null")
-    };
+    let util = |v: &str| !v.is_empty() && v != "null";
+    // Cada campo nomeado: o primeiro valor útil, na ordem de preferência dos nomes.
+    let campos: [&[&str]; 7] = [
+        &[cliente::ATRIBUTO_SERIAL],
+        &[cliente::ATRIBUTO_ALIAS1],
+        &[cliente::ATRIBUTO_ALIAS2],
+        &[cliente::ATRIBUTO_LOC_ID],
+        &cliente::ATRIBUTOS_IP_GERENCIA,
+        &cliente::ATRIBUTOS_MAC,
+        &cliente::ATRIBUTOS_AUTH_LOGICO,
+    ];
+    let escolhidos = campos.map(|nomes| {
+        nomes.iter().find_map(|nome| {
+            a.atributos
+                .iter()
+                .find(|(n, v)| n == nome && util(v))
+                .map(|(_, v)| v.clone())
+        })
+    });
+    // Sai de `outros` só o que já está num campo (ou é vazio de um campo nomeado): um segundo
+    // valor diferente continua visível.
+    let outros: Vec<(String, String)> = a
+        .atributos
+        .iter()
+        .filter(|(n, v)| {
+            !campos.iter().zip(&escolhidos).any(|(nomes, escolhido)| {
+                nomes.contains(&n.as_str()) && (!util(v) || escolhido.as_ref() == Some(v))
+            })
+        })
+        .cloned()
+        .collect();
+    let grupos = cliente::Familia::TODAS
+        .into_iter()
+        .filter_map(|familia| {
+            let atributos: Vec<_> = outros
+                .iter()
+                .filter(|(n, _)| cliente::Familia::de(n) == familia)
+                .cloned()
+                .collect();
+            (!atributos.is_empty()).then(|| GrupoAmsDto {
+                familia: familia.rotulo(),
+                atributos,
+            })
+        })
+        .collect();
+    let [serial, alias1, alias2, loc_id, ip_gerencia, mac, auth_logico] = escolhidos;
     OntAmsDto {
         origem: ORIGEM,
         ne_id: a.ne_id.as_deref().and_then(|n| n.parse().ok()),
@@ -528,16 +586,16 @@ fn ont_dto(a: &Achado) -> OntAmsDto {
         nome_amigavel: a.nome_amigavel.clone(),
         caminho: a.nome_amigavel.as_deref().and_then(caminho_legivel),
         moid: a.moid.as_ref().map(|m| m.texto.clone()),
-        serial: valor(cliente::ATRIBUTO_SERIAL),
-        alias1: valor(cliente::ATRIBUTO_ALIAS1),
-        alias2: valor(cliente::ATRIBUTO_ALIAS2),
-        loc_id: valor(cliente::ATRIBUTO_LOC_ID),
-        outros: a
-            .atributos
-            .iter()
-            .filter(|(n, _)| !cliente::ATRIBUTOS_ONT.contains(&n.as_str()))
-            .cloned()
-            .collect(),
+        serial,
+        alias1,
+        alias2,
+        loc_id,
+        ip_gerencia,
+        mac,
+        auth_logico,
+        outros,
+        grupos,
+        aviso_operacional: SEM_OPERACIONAL,
     }
 }
 
@@ -1294,6 +1352,46 @@ mod testes {
         );
         let fixado = Some("ab12".to_string());
         assert_eq!(r.lock().unwrap().certificados, [None, fixado.clone(), fixado, None]);
+    }
+
+    #[test]
+    fn ip_mac_e_auth_viram_campo_e_o_resto_e_agrupado_sem_sumir() {
+        let par = |n: &str, v: &str| (n.to_string(), v.to_string());
+        let dto = ont_dto(&Achado {
+            atributos: vec![
+                par("elementNr", "149"),
+                par("eponOntMngIpAddr", "192.0.2.2"),
+                par("gponOntIpHostIpAddress", "null"),
+                par("gponOntIpHostIpAddress", "192.0.2.1"),
+                par("eponOntMacAddress", "00:00:5E:00:53:01"),
+                par("bponOntLogicalAuthID", "auth-teste"),
+                par("VOIP_USER", "u"),
+                par("bponPotsPortCustomerInfo", "p"),
+                par(cliente::ATRIBUTO_ALIAS1, "um"),
+                par(cliente::ATRIBUTO_ALIAS1, "outro"),
+            ],
+            ..achado()
+        });
+        // GPON tem preferência; o IP EPON, diferente, continua na tela.
+        assert_eq!(dto.ip_gerencia.as_deref(), Some("192.0.2.1"));
+        assert_eq!(dto.mac.as_deref(), Some("00:00:5E:00:53:01"));
+        assert_eq!(dto.auth_logico.as_deref(), Some("auth-teste"));
+        assert_eq!(dto.alias1.as_deref(), Some("um"));
+        assert_eq!(
+            dto.outros,
+            [
+                par("elementNr", "149"),
+                par("eponOntMngIpAddr", "192.0.2.2"),
+                par("VOIP_USER", "u"),
+                par("bponPotsPortCustomerInfo", "p"),
+                par(cliente::ATRIBUTO_ALIAS1, "outro"),
+            ]
+        );
+        let familias: Vec<_> = dto.grupos.iter().map(|g| g.familia).collect();
+        assert_eq!(familias, ["cadastro", "SIP/VoIP", "POTS", "IP/MAC", "resto"]);
+        let agrupados: usize = dto.grupos.iter().map(|g| g.atributos.len()).sum();
+        assert_eq!(agrupados, dto.outros.len());
+        assert!(dto.aviso_operacional.contains("vêm do NE"));
     }
 
     #[test]
