@@ -60,10 +60,16 @@
 	import {
 		ams,
 		atualizarServidores,
+		escolherOlt,
 		oltsFiltradas,
+		onus as onusAms,
+		selecionarOnt,
+		selecionarPon,
 		selecionarServidor,
 		servidorAtivo
 	} from '#lib/ams.svelte';
+	import { hierarquiaAms } from '#lib/ams-arvore';
+	import type { OltAms } from '#lib/ipc';
 
 	let ponte: Ponte | null = null;
 	let demo = $state(false);
@@ -126,6 +132,41 @@
 	function mostrarServidor() {
 		area = 'inventario';
 		vista = 'ams';
+	}
+
+	// ---------- árvore do inventário AMS (espelha a árvore do laboratório) ----------
+	/** OLT aberta na árvore do AMS (uma por vez; `neId`). */
+	let oltAmsAberta = $state<number | null>(null);
+	/** Lista de ONUs do par (servidor, OLT) escolhido agora — de outra OLT não vale. */
+	const listaAms = $derived(
+		onusAms.fonte === ams.sel && onusAms.ne === (ams.olt?.ne_id ?? null) ? onusAms.dados : null
+	);
+	/** Rack > Subrack > Slot(LT) > PON > ONU, montada do que o AMS devolveu. */
+	const arvoreAms = $derived(listaAms ? hierarquiaAms(listaAms) : null);
+
+	/** Clique na OLT: abre a árvore e já dispara a carga das ONUs (sem botão). */
+	function clicarOltAms(o: OltAms) {
+		mostrarServidor();
+		if (ams.olt?.ne_id === o.ne_id && oltAmsAberta === o.ne_id) {
+			oltAmsAberta = null;
+			return;
+		}
+		oltAmsAberta = o.ne_id;
+		void escolherOlt(o);
+	}
+
+	/** PON aberta na árvore do AMS (para marcar a linha e listar as ONUs abaixo). */
+	const ponAmsAberta = (lt: number, pon: number) =>
+		ams.pon !== null && ams.pon !== 'sem' && ams.pon.lt === lt && ams.pon.pon === pon;
+
+	function abrirPonAms(lt: number, pon: number) {
+		mostrarServidor();
+		selecionarPon({ lt, pon });
+	}
+
+	function abrirSemPosicaoAms() {
+		mostrarServidor();
+		selecionarPon('sem');
 	}
 
 	function escolherServidor(id: string) {
@@ -1257,19 +1298,118 @@
 							<div class="acoes-fonte">{@render origem('A')}</div>
 							<ul>
 								{#each oltsFiltradas() as o (o.ne_id)}
+									{@const aberta = oltAmsAberta === o.ne_id}
 									<li>
 										<button
 											class="no n2"
 											class:sel={vista === 'ams' && ams.olt?.ne_id === o.ne_id}
-											onclick={() => {
-												ams.olt = o;
-												mostrarServidor();
-											}}
+											aria-expanded={aberta}
+											onclick={() => clicarOltAms(o)}
 										>
-											<span class="seta">·</span>
+											<span class="seta">{aberta ? '▾' : '▸'}</span>
 											<span class="rotulo">{o.nome}</span>
 											<span class="meta">neId {o.ne_id}</span>
 										</button>
+										{#if aberta && ams.olt?.ne_id === o.ne_id}
+											{#if !listaAms && onusAms.lendo}
+												<p class="nota">lendo as ONUs no AMS… ~2 s</p>
+											{:else if !listaAms && onusAms.erro}
+												<p class="nota falha-linha">{onusAms.erro}</p>
+											{:else if arvoreAms}
+												<ul>
+													{#each arvoreAms.raizes as r (r.rack)}
+														<li>
+															<button class="no n3"
+																><span class="seta">▾</span><span class="rotulo">Rack {r.rack}</span></button
+															>
+															<ul>
+																{#each r.subracks as sr (sr.subrack)}
+																	<li>
+																		<button class="no n4"
+																			><span class="seta">▾</span><span class="rotulo"
+																				>Subrack {sr.subrack}</span
+																			></button
+																		>
+																		<ul>
+																			{#each sr.slots as sl (sl.slot)}
+																				<li>
+																					<button class="no n5"
+																						><span class="seta">▾</span><span class="rotulo"
+																							>Slot {sl.slot}</span
+																						></button
+																					>
+																					<ul>
+																						{#each sl.pons as p (p.pon)}
+																							<li>
+																								<button
+																									class="no n6"
+																									class:sel={ponAmsAberta(sl.slot, p.pon)}
+																									onclick={() => abrirPonAms(sl.slot, p.pon)}
+																								>
+																									<span class="seta">·</span>
+																									<span class="rotulo">PON {p.pon}</span>
+																									<span class="meta"
+																										>{p.estado === 'com_onus'
+																											? `${p.onus.length} ONU`
+																											: p.estado === 'sem_onu'
+																												? 'sem ONU'
+																												: 'não carregada'}</span
+																									>
+																								</button>
+																								{#if ponAmsAberta(sl.slot, p.pon)}
+																									<ul>
+																										{#each p.onus.slice(0, 8) as u (u.indice)}
+																											<li>
+																												<button
+																													class="no n7"
+																													class:sel={ams.ont?.moid !== null &&
+																														ams.ont?.moid === u.moid}
+																													onclick={() => selecionarOnt(u)}
+																												>
+																													<span class="seta">·</span>
+																													<span class="rotulo"
+																														>{u.alias1 || u.serial || `ONT ${u.ont ?? '?'}`}</span
+																													>
+																													<span class="meta"
+																														>{u.ont === null ? '—' : `ONT ${u.ont}`}</span
+																													>
+																												</button>
+																											</li>
+																										{/each}
+																										{#if p.onus.length > 8}
+																											<li class="mais">
+																												+{p.onus.length - 8} ONU(s) na tabela
+																											</li>
+																										{/if}
+																									</ul>
+																								{/if}
+																							</li>
+																						{/each}
+																					</ul>
+																				</li>
+																			{/each}
+																		</ul>
+																	</li>
+																{/each}
+															</ul>
+														</li>
+													{/each}
+													{#if arvoreAms.semPosicao.length}
+														<li>
+															<button
+																class="no n6"
+																class:sel={ams.pon === 'sem'}
+																onclick={abrirSemPosicaoAms}
+															>
+																<span class="seta">·</span>
+																<span class="rotulo">sem LT/PON</span>
+																<span class="meta">{arvoreAms.semPosicao.length} ONU</span>
+															</button>
+														</li>
+													{/if}
+												</ul>
+											{/if}
+										{/if}
 									</li>
 								{/each}
 							</ul>
@@ -2451,6 +2591,13 @@
 		padding: 0 8px 0 24px;
 		font-size: 11px;
 		color: var(--cor-texto-suave);
+	}
+	.arvore p.nota {
+		margin: 2px 0 4px 24px;
+		font-size: 11px;
+	}
+	.arvore p.falha-linha {
+		color: #b45309;
 	}
 
 	.nav-rotulo {

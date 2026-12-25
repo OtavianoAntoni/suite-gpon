@@ -3,7 +3,13 @@
  * árvore e a área Inventário. Nenhuma regra mora aqui — validação, cofre e limites são do núcleo
  * (`gpon-app::ams`). Só há chamada ao AMS por ação do operador; no start lê-se apenas o cadastro.
  */
-import { ponteAms, type FonteAms, type OltAms, type OntsDaOltAms } from '#lib/ipc';
+import {
+	ponteAms,
+	type FonteAms,
+	type OltAms,
+	type OntDaOltAms,
+	type OntsDaOltAms
+} from '#lib/ipc';
 
 export const ams = $state({
 	servidores: [] as FonteAms[],
@@ -12,6 +18,10 @@ export const ams = $state({
 	/** OLTs do domínio do servidor ativo. */
 	olts: [] as OltAms[],
 	olt: null as OltAms | null,
+	/** PON escolhida na árvore; `'sem'` = as ONUs sem LT/PON. */
+	pon: null as { lt: number; pon: number } | 'sem' | null,
+	/** ONT aberta (linha da árvore/tabela). */
+	ont: null as OntDaOltAms | null,
 	filtro: '',
 	lendo: false,
 	erro: null as string | null
@@ -36,8 +46,15 @@ export const onus = new OnusDaOlt();
 /** Resposta de uma OLT que o operador já deixou é descartada. */
 let pedidoOnus = 0;
 
+/** PON e ONT apontam para a lista na tela: caem junto com ela. */
+function limparEscolha() {
+	ams.pon = null;
+	ams.ont = null;
+}
+
 export function descartarOnusDeOutraOlt() {
 	if (onus.fonte === ams.sel && onus.ne === (ams.olt?.ne_id ?? null)) return;
+	limparEscolha();
 	pedidoOnus++;
 	onus.fonte = null;
 	onus.ne = null;
@@ -46,12 +63,14 @@ export function descartarOnusDeOutraOlt() {
 	onus.dados = null;
 }
 
-/** Uma consulta ao AMS (~2 s, até ~1,3 MB); só por clique do operador. */
+/** Uma consulta ao AMS (~2 s, até ~1,4 MB; nunca fala com o NE); só por gesto do operador. */
 export async function carregarOnus() {
 	const fonte = ams.sel;
 	const ne = ams.olt?.ne_id;
 	if (!fonte || ne === undefined) return;
 	if (onus.lendo && onus.fonte === fonte && onus.ne === ne) return;
+	// Recarga da mesma OLT mantém a PON/ONT abertas; OLT nova começa sem escolha.
+	if (onus.fonte !== fonte || onus.ne !== ne) limparEscolha();
 	const meu = ++pedidoOnus;
 	onus.fonte = fonte;
 	onus.ne = ne;
@@ -67,6 +86,35 @@ export async function carregarOnus() {
 		if (meu === pedidoOnus) onus.lendo = false;
 		await atualizarEstado();
 	}
+}
+
+/** Consulta as ONUs se ainda não houver lista do par (servidor, OLT) atual. Não repete se já tem. */
+export async function garantirOnus() {
+	if (onus.dados && onus.fonte === ams.sel && onus.ne === ams.olt?.ne_id) return;
+	// Pedido em voo do mesmo par é barrado dentro de `carregarOnus`.
+	await carregarOnus();
+}
+
+/** Escolhe a OLT e já dispara a carga das ONUs (sem botão). `null` limpa OLT/pon/ont e descarta. */
+export async function escolherOlt(o: OltAms | null) {
+	ams.olt = o;
+	descartarOnusDeOutraOlt();
+	if (!o) {
+		limparEscolha();
+		return;
+	}
+	await garantirOnus();
+}
+
+/** Escolhe a PON (`null` limpa; `'sem'` = sem LT/PON). Limpa a ONT aberta. */
+export function selecionarPon(sel: { lt: number; pon: number } | 'sem' | null) {
+	ams.pon = sel;
+	ams.ont = null;
+}
+
+/** Abre/fecha a ONT na árvore/tabela. */
+export function selecionarOnt(o: OntDaOltAms | null) {
+	ams.ont = o;
 }
 
 export function servidorAtivo(): FonteAms | null {
@@ -104,6 +152,7 @@ export function esquecerServidor(id: string) {
 	ams.filtro = '';
 	ams.erro = null;
 	ams.lendo = false;
+	limparEscolha();
 	descartarOnusDeOutraOlt();
 }
 
@@ -114,6 +163,7 @@ function ativar(id: string) {
 	ams.filtro = '';
 	ams.erro = null;
 	ams.lendo = true;
+	limparEscolha();
 	descartarOnusDeOutraOlt();
 }
 

@@ -676,3 +676,43 @@ calculada); o FDB do AMS é por PON/VLAN e **não** diz de qual ONU é o MAC —
 comando conhecido); `ng2Ont` fica fora da listagem; o `m_pagingInfo` traz `m_limit` e um cursor
 (`m_pageInfo`) que não foi usado (não precisou: 4328 < 16384); abrir uma OLT grande custa ~2,5 s e
 ~4,8 MB de tráfego AMS; a tela ainda não foi vista rodando (item E do dono).
+
+## 2026-12-25 — inventário AMS na árvore do laboratório (o botão sai)
+
+O dono: *“o inventário com as OLTs reais ainda não está exibindo corretamente… como o inventário de
+laboratório; PON não deve precisar apertar um botão para listar os equipamentos”*.
+
+### O que mudou
+
+| Onde | Como ficou |
+|---|---|
+| `ui/src/lib/ams-arvore.ts` (novo) | função pura `hierarquiaAms(lista)` → `Rack > Subrack > Slot(LT) > PON > ONU` + `semPosicao`; `caminhoPonAms` (`1/1/lt/pon`). `rack`/`subrack` nulos (o `friendlyName` nem sempre vem) viram **1**: o 5520 é 1/1 e o `moid` medido traz `rackNr=1/subrackNr=1` |
+| `ui/src/lib/ams.svelte.ts` | `ams.pon`, `ams.ont` (a escolha mora no estado do servidor, não no painel), `escolherOlt(o)` **já carrega as ONUs** (`garantirOnus`), `selecionarPon`, `selecionarOnt`. Sem `$effect` disparando consulta: a carga é gesto (clique na OLT). Recarregar a mesma OLT mantém a PON aberta |
+| `ui/src/routes/+page.svelte` | árvore do servidor AMS agora desce `OLT > Rack > Subrack > Slot > PON > ONU` (8 ONUs + “+N na tabela”, igual ao laboratório); clique na PON seleciona, clique na ONU abre o detalhe |
+| `ui/src/lib/PainelAms.svelte` | saem o grid `LT > PON` e o botão “carregar ONUs da OLT”; fica a **tela da PON** escolhida (`PON 1/1/1/2 · NOF-01`, tabela ONT/SN/alias 1/alias 2/locId/moid, clique abre o detalhe pelo `moid`) + busca por serial. “PON sem ONU” e “PON não carregada” continuam distintas |
+| `ui/scripts/ams-arvore.test.mjs` (novo) | 8 casos em node puro (importa o `.ts` com `--experimental-strip-types`), no `npm run build` como `test:ams` |
+
+**Tarefa dividida com o Claude** (worktree do mesmo repo): o estado + a função pura + o teste ficaram
+com ele; a árvore no `+page.svelte` e a tela da PON no `PainelAms` ficaram com o Hermes. Contrato
+fechado antes de despachar; ele não tocou nos arquivos do orquestrador.
+
+### Prova
+
+- `npm run check` → **0 errors / 0 warnings**; `npm run test:ams` → 8 casos; `npm run build` ok
+  (auditoria do selo: 0 problemas — `{@render origem}` dentro do snippet da tabela e do bloco de OLT).
+- **Visto rodando** (app release, servidor Sumicity real, leitura, nenhuma escrita):
+  árvore `Sumicity > NOF-01 (neId 1) > Rack 1 > Subrack 1 > Slot 1 > PON 1..16` com contagem por PON,
+  ONUs carregadas **sem botão** (3865 ONUs), PON 2 aberta com 20 registros (ONT 6 = ALCL…60A,
+  `isa_731760`), clique na ONU → ficha “lido pelo moid” (serial, alias 1, alias 2, loc id).
+  Os números batem com o print do dono (Slot 1 = LT1: PON 1=9, PON 2=20; Slot 2: PON 1=42, PON 2=76).
+
+### Aberto (honesto)
+
+- O AMS **não tem** estado operacional (online/offline, last down/up, motivo) nessa consulta: a
+  tabela da PON do AMS mostra o **cadastro** (SN, alias 1/2, locId, moid), não as colunas do NE.
+- O rótulo da árvore é `Slot N` com N = `LT` (`slotNr − 2`), não o slot físico; `rack`/`subrack`
+  viram 1 quando o `friendlyName` não vem.
+- Não visto na tela: PON `sem ONU`, PON `não carregada` e nó “sem LT/PON” (cobertos só pelos testes
+  de unidade/fixtures); a tabela rola na horizontal para chegar a `locId`/`moid`.
+- O aviso `fonte AMS 'mob' sem sessão: credencial ausente no cofre` é de **fonte ao vivo** (NE), não
+  do servidor NM — o servidor Sumicity conectou e leu normalmente.

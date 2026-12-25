@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
-	 * Inventário do servidor AMS (Nokia 5520) escolhido no topo: OLTs do domínio e busca de ONT
-	 * **dentro da OLT escolhida**. Servidor e OLTs vêm de `#lib/ams.svelte` (fonte única); cadastro e
-	 * credenciais são o `DialogoServidorAms`. Nenhuma regra mora aqui: limites são do núcleo
-	 * (`gpon-app::ams`).
+	 * Inventário do servidor AMS (Nokia 5520) escolhido no topo. A **árvore** (Rack > Subrack > Slot >
+	 * PON > ONU) mora em `+page.svelte`; aqui fica a tela da PON escolhida e a busca de ONT.
+	 * Servidor, OLTs e lista de ONUs vêm de `#lib/ams.svelte` (fonte única). Nenhuma regra mora aqui:
+	 * limites são do núcleo (`gpon-app::ams`).
 	 */
 	import { untrack, type Snippet } from 'svelte';
 	import {
@@ -11,21 +11,23 @@
 		atualizarEstado,
 		carregarOnus,
 		descartarOnusDeOutraOlt,
-		onus,
+		escolherOlt,
 		esquecerServidor,
-		oltsFiltradas,
+		onus,
 		reconectarServidor,
+		selecionarOnt,
 		servidorAtivo
 	} from '#lib/ams.svelte';
+	import { caminhoPonAms, type OnuAms } from '#lib/ams-arvore';
 	import {
 		ponte,
 		ponteAms,
 		type BuscaAms,
 		type CriterioAms,
 		type FonteAms,
+		type OltAms,
 		type OntAms,
-		type OntDaOltAms,
-		type PonAms
+		type OntDaOltAms
 	} from '#lib/ipc';
 
 	let {
@@ -64,35 +66,50 @@
 	let busca = $state<BuscaAms | null>(null);
 	let erroBusca = $state<string | null>(null);
 
+	/** ONT aberta na busca (o detalhe é o mesmo por `moid` nos dois caminhos). */
 	let ont = $state<OntAms | null>(null);
 	let detalhe = $state<OntAms | null>(null);
 	let lendoDetalhe = $state(false);
 	let erroDetalhe = $state<string | null>(null);
-
-	/** A ONU aberta veio da árvore LT > PON (o detalhe aparece junto dela, não na busca). */
+	/** A ONT aberta veio da árvore/tabela (os dados da linha já estão à vista; não repete a ficha). */
 	let ontDaArvore = $state(false);
-	/** PON escolhida na árvore; `'sem'` = as sem posição. */
-	let ponSel = $state<{ lt: number; pon: number } | 'sem' | null>(null);
 
 	const daOlt = $derived(onus.fonte === ams.sel && onus.ne === (ams.olt?.ne_id ?? null));
 	const lista = $derived(daOlt ? onus.dados : null);
-	const ponAberta = $derived.by((): (PonAms & { lt: number }) | null => {
-		const sel = ponSel;
+	/** PON escolhida na árvore; `'sem'` = as ONUs sem LT/PON. */
+	const ponAberta = $derived.by((): { pon: number; lt: number; estado: string; onts: number[] } | null => {
+		const sel = ams.pon;
 		if (!lista || !sel || sel === 'sem') return null;
-		const pon = lista.lts.find((l) => l.lt === sel.lt)?.pons.find((p) => p.pon === sel.pon);
-		return pon ? { ...pon, lt: sel.lt } : null;
+		for (const l of lista.lts) {
+			if (l.lt !== sel.lt) continue;
+			const p = l.pons.find((x) => x.pon === sel.pon);
+			if (p) return { estado: p.estado, onts: p.onts, pon: p.pon, lt: sel.lt };
+		}
+		return null;
 	});
-	const linhas = $derived<OntDaOltAms[]>(
+	const linhas = $derived<OnuAms[]>(
 		lista
-			? (ponSel === 'sem' ? lista.sem_posicao : (ponAberta?.onts ?? [])).map((i) => lista.onts[i])
+			? (ams.pon === 'sem' ? lista.sem_posicao : (ponAberta?.onts ?? [])).map((i) => ({
+					...lista.onts[i],
+					indice: i
+				}))
 			: []
+	);
+	const caminhoDaPon = $derived(
+		ponAberta
+			? caminhoPonAms(
+					linhas[0]?.rack ?? 1,
+					linhas[0]?.subrack ?? 1,
+					ponAberta.lt,
+					ponAberta.pon
+				)
+			: ''
 	);
 
 	// Resposta que chega depois de o operador trocar de servidor/OLT é descartada.
 	let pedido = 0;
 
 	const servidor = $derived(servidorAtivo());
-	const visiveis = $derived(oltsFiltradas());
 
 	const texto = (e: unknown) => String(e).replace(/^Error:\s*/, '');
 
@@ -114,12 +131,31 @@
 		});
 	});
 
-	// Lista nova (ou descartada): a PON escolhida não vale mais.
+	// ONT escolhida na árvore/tabela: abre o detalhe pelo moid (o mesmo da busca).
 	$effect(() => {
-		void onus.dados;
+		const o = ams.ont;
 		untrack(() => {
-			ponSel = null;
-			if (ontDaArvore) limparDetalhe();
+			const atual = lista;
+			if (!o || !atual) {
+				limparDetalhe();
+				return;
+			}
+			abrirOnt(
+				{
+					origem: 'AMS',
+					ne_id: atual.ne_id,
+					olt: atual.olt,
+					nome_amigavel: o.nome_amigavel,
+					caminho: caminhoDe(o),
+					moid: o.moid,
+					serial: o.serial,
+					alias1: o.alias1,
+					alias2: o.alias2,
+					loc_id: o.loc_id,
+					outros: []
+				},
+				true
+			);
 		});
 	});
 
@@ -133,27 +169,6 @@
 
 	const caminhoDe = (o: OntDaOltAms) =>
 		o.lt === null || o.pon === null ? 'ONU sem posição' : `LT${o.lt} · PON ${o.pon} · ONT ${o.ont ?? '?'}`;
-
-	/** O detalhe é o mesmo da busca: só o `detalhar_ont_ams` pelo moid. */
-	function abrirDaArvore(o: OntDaOltAms) {
-		if (!lista) return;
-		abrirOnt(
-			{
-				origem: 'AMS',
-				ne_id: lista.ne_id,
-				olt: lista.olt,
-				nome_amigavel: o.nome_amigavel,
-				caminho: caminhoDe(o),
-				moid: o.moid,
-				serial: o.serial,
-				alias1: o.alias1,
-				alias2: o.alias2,
-				loc_id: o.loc_id,
-				outros: []
-			},
-			true
-		);
-	}
 
 	/** Onde a ONT está: nome da OLT (resolvido ou vindo do AMS), senão o `elementNr` do moid. */
 	function ondeEsta(o: OntAms): string {
@@ -239,6 +254,9 @@
 			...seVierem.flatMap(([n, v]): [string, string][] => (v ? [[n, v]] : []))
 		];
 	}
+
+	/** Clique na OLT pela lista do painel: a árvore é a da esquerda, a carga é a mesma (`escolherOlt`). */
+	const escolher = (o: OltAms) => escolherOlt(o);
 </script>
 
 {#snippet ficha(o: FichaAms, como: string)}
@@ -272,7 +290,7 @@
 
 {#snippet painelDetalhe()}
 	{#if ont}
-		<div class="detalhe-ont">
+		<div class="detalhe-ont" data-resultado="ONT aberta no AMS">
 			<strong>{ont.caminho ?? 'ONT'}</strong>
 			<div class="meta mono">{ont.nome_amigavel ?? ''}</div>
 			<div class="mono">{ont.moid ?? 'moid não reconhecido'}</div>
@@ -289,114 +307,33 @@
 	{/if}
 {/snippet}
 
-{#snippet arvoreDaOlt()}
-	<div class="bloco arvore" data-resultado="ONUs da OLT no AMS">
-		<strong>ONUs de {ams.olt?.nome}</strong>
-		{@render origem('A')}
-		<div class="linha">
-			<button
-				disabled={daOlt && onus.lendo}
-				title="Uma consulta ao inventário do AMS (~2 s, até ~1,3 MB). Não fala com o NE."
-				onclick={() => carregarOnus()}
-			>
-				{lista ? 'recarregar' : 'carregar'} ONUs da OLT
-			</button>
-			<span class="meta">consulta de ~2 s e até ~1,3 MB no AMS</span>
-		</div>
-		{#if daOlt && onus.lendo}
-			<p class="meta">lendo as ONUs no AMS…</p>
-		{:else if daOlt && onus.erro}
-			<p class="falha" role="alert">
-				{onus.erro}
-				<button onclick={() => carregarOnus()}>tentar de novo</button>
-			</p>
-		{:else if lista}
-			{#if lista.no_teto}
-				<p class="parcial" role="alert">
-					<b>Lista PARCIAL:</b>
-					{lista.onts.length} ONUs carregadas — o AMS pode ter mais. LTs e PONs podem faltar ou
-					estar incompletas.
-				</p>
-			{:else if lista.onts.length}
-				<p class="meta">{lista.onts.length} ONUs no inventário do AMS (tipo ont)</p>
-			{:else}
-				<p class="falha">
-					o AMS não devolveu ONUs nesta consulta — isso não prova que a OLT não tem.
-				</p>
-			{/if}
-			{#if lista.lt_pelo_slot}
-				<p class="meta">LT calculada do slot do AMS (slotNr − 2, medido numa só OLT).</p>
-			{/if}
-
-			{#each lista.lts as l (l.lt)}
-				<div class="lt">
-					<b>LT{l.lt}</b>
-					{#each l.pons as p (p.pon)}
-						<button
-							class="pon"
-							class:sel={ponAberta?.lt === l.lt && ponAberta.pon === p.pon}
-							class:vazia={p.estado !== 'com_onus'}
-							onclick={() => (ponSel = { lt: l.lt, pon: p.pon })}
-						>
-							PON {p.pon} ·
-							{p.estado === 'com_onus'
-								? p.onts.length
-								: p.estado === 'sem_onu'
-									? 'sem ONU'
-									: 'não carregada'}
-						</button>
-					{/each}
-				</div>
-			{/each}
-			{#if lista.sem_posicao.length}
-				<div class="lt">
-					<button class="pon" class:sel={ponSel === 'sem'} onclick={() => (ponSel = 'sem')}>
-						sem LT/PON · {lista.sem_posicao.length}
-					</button>
-				</div>
-			{/if}
-
-			{#if ponAberta || ponSel === 'sem'}
-				<strong>
-					{ponAberta ? `LT${ponAberta.lt} · PON ${ponAberta.pon}` : 'ONUs sem LT/PON'}
-				</strong>
-				{#if ponAberta?.estado === 'sem_onu'}
-					<p class="meta">PON sem ONU no inventário do AMS (tipo ont).</p>
-				{:else if ponAberta?.estado === 'nao_carregada'}
-					<p class="falha">
-						PON não carregada: a lista não permite dizer se há ONU nela. Para uma ONU específica, use
-						a busca por serial.
-					</p>
-				{:else}
-					<div class="tabela-pon">
-						<table>
-							<thead>
-								<tr>
-									<th>ONT</th><th>SN</th><th>alias 1 (desc1)</th><th>alias 2 (desc2)</th>
-									<th>locId</th><th>moid</th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each linhas as o, i (i)}
-									<tr
-										class:sel={ontDaArvore && o.moid !== null && ont?.moid === o.moid}
-										onclick={() => abrirDaArvore(o)}
-									>
-										<td><button class="link">{o.ont ?? '—'}</button></td>
-										<td class="mono">{o.serial ?? '—'}</td>
-										<td>{o.alias1 ?? '—'}</td>
-										<td>{o.alias2 ?? '—'}</td>
-										<td>{o.loc_id ?? '—'}</td>
-										<td class="mono moid">{o.moid ?? '—'}</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</div>
-				{/if}
-			{/if}
-			{#if ontDaArvore}{@render painelDetalhe()}{/if}
-		{/if}
+{#snippet tabela(itens: OnuAms[])}
+	<div class="tabela-pon" data-resultado="ONUs da PON no AMS">
+		{@render origem('A', 'list_onus')}
+		<p class="meta">{itens.length} registro(s) nesta PON</p>
+		<table>
+			<thead>
+				<tr>
+					<th>ONT</th><th>SN</th><th>alias 1 (desc1)</th><th>alias 2 (desc2)</th>
+					<th>locId</th><th>moid</th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each itens as o (o.indice)}
+					<tr
+						class:sel={o.moid !== null && ams.ont?.moid === o.moid}
+						onclick={() => selecionarOnt(o)}
+					>
+						<td><button class="link">{o.ont ?? '—'}</button></td>
+						<td class="mono">{o.serial ?? '—'}</td>
+						<td>{o.alias1 ?? '—'}</td>
+						<td>{o.alias2 ?? '—'}</td>
+						<td>{o.loc_id ?? '—'}</td>
+						<td class="mono moid">{o.moid ?? '—'}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
 	</div>
 {/snippet}
 
@@ -443,23 +380,23 @@
 			{/if}
 		</div>
 
-		<div class="colunas">
-			<div class="bloco olts">
+		{#if !ams.olt}
+			<div class="bloco" data-resultado="OLT não escolhida">
+				{@render origem('A')}
+				<p class="meta">
+					escolha uma OLT na árvore à esquerda (ou em <b>OLTs</b> abaixo): as ONUs dela carregam
+					sozinhas, e a PON mostra a tabela com um clique.
+				</p>
 				<strong>OLTs {ams.olts.length ? `(${ams.olts.length})` : ''}</strong>
 				{#if ams.lendo}
 					<p class="meta">lendo…</p>
 				{:else if ams.erro}
 					<p class="falha" role="alert">{ams.erro}</p>
 				{:else}
-					<input bind:value={ams.filtro} placeholder="filtrar por nome ou neId" />
 					<ul>
-						{#each visiveis as o (o.ne_id)}
+						{#each ams.olts as o (o.ne_id)}
 							<li>
-								<button
-									class="item"
-									class:sel={ams.olt?.ne_id === o.ne_id}
-									onclick={() => (ams.olt = o)}
-								>
+								<button class="item" onclick={() => escolher(o)}>
 									<span>{o.nome}</span>
 									<span class="meta">neId {o.ne_id} · {o.regiao}</span>
 								</button>
@@ -468,78 +405,153 @@
 					</ul>
 				{/if}
 			</div>
+		{:else}
+			<div class="bloco" data-resultado="PON no AMS">
+				<header class="pon-cab">
+					<h1 data-op="list_onus" tabindex="-1">
+						{#if ams.pon === 'sem'}
+							ONUs sem LT/PON · {ams.olt.nome}
+						{:else if ponAberta}
+							PON {caminhoDaPon} · {ams.olt.nome}
+						{:else if ams.pon}
+							PON {ams.pon.lt}/{ams.pon.pon} · {ams.olt.nome}
+						{:else}
+							{ams.olt.nome}
+						{/if}
+					</h1>
+					{@render origem('A', 'list_onus')}
+					<span class="meta">cadastro do AMS (tipo ont) · não fala com o NE</span>
+				</header>
 
-			<div>
-			{#if ams.olt}{@render arvoreDaOlt()}{/if}
-			<div class="bloco consulta">
-				<strong
-					>buscar ONT {criterio === 'serial' && !ams.olt
-						? 'em todo o servidor'
-						: ams.olt
-							? `em ${ams.olt.nome}`
-							: ''}</strong
-				>
-				<form class="linha" onsubmit={(e) => (e.preventDefault(), procurar())}>
-					<select bind:value={criterio} aria-label="critério da busca no AMS">
-						<option value="serial">Serial</option>
-						<option value="alias">Alias/descrição</option>
-					</select>
-					<input
-						bind:value={termo}
-						disabled={!ams.sel || (criterio === 'alias' && !ams.olt)}
-						class="mono"
-						aria-label="valor da busca no AMS"
-						autocomplete="off"
-						placeholder={criterio === 'alias' && !ams.olt
-							? 'alias exige escolher a OLT'
-							: criterio === 'serial'
-								? 'ex.: ALCL e 8 hexadecimais (todo o servidor)'
-								: 'trecho do alias (mín. 3)'}
-					/>
-					<button
-						type="submit"
-						disabled={!ams.sel || (criterio === 'alias' && !ams.olt) || !termo.trim() || buscando}
-					>
-						{buscando ? 'buscando…' : 'buscar'}
-					</button>
-				</form>
-
-				{#if erroBusca}<p class="falha" role="alert">{erroBusca}</p>{/if}
-				{#if busca}
-					<p class="meta">
-						origem {busca.origem} · {busca.olt ?? 'todo o servidor'} · {busca.criterio} “{busca.valor}” ·
-						{busca.itens.length} resultado(s){busca.no_teto ? ' (no teto: pode haver mais)' : ''}
-					</p>
-					{#if busca.itens.length}
-						<table>
-							<thead>
-								<tr>
-									{#if !busca.olt}<th>OLT</th>{/if}
-									<th>caminho</th><th>serial</th><th>alias</th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each busca.itens as o, i (i)}
-									<tr class:sel={ont === o} onclick={() => abrirOnt(o)}>
-										<!-- o clique (ou Enter) no botão sobe para a linha: uma consulta só -->
-										{#if !busca.olt}
-											<td>{ondeEsta(o)}</td>
-										{/if}
-										<td>
-											<button class="link">{o.caminho ?? o.nome_amigavel ?? 'sem caminho'}</button>
-										</td>
-										<td class="mono">{o.serial ?? '—'}</td>
-										<td>{o.alias1 ?? o.alias2 ?? '—'}</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
+				<div class="linha">
+					{#if daOlt && onus.lendo && !lista}
+						<span class="meta">lendo as ONUs de {ams.olt.nome} no AMS… (~2 s, até ~1,4 MB)</span>
+					{:else if daOlt && onus.erro && !lista}
+						<p class="falha" role="alert">
+							{onus.erro}
+							<button onclick={() => carregarOnus()}>tentar de novo</button>
+						</p>
+					{:else if lista}
+						<span class="meta">
+							{lista.onts.length} ONU(s) no inventário do AMS{lista.lt_pelo_slot
+								? ' · LT calculada do slot (slotNr − 2)'
+								: ''}
+						</span>
+						<button
+							class="link"
+							disabled={onus.lendo}
+							title="Uma consulta ao inventário do AMS (~2 s, até ~1,4 MB). Não fala com o NE."
+							onclick={() => carregarOnus()}
+						>
+							{onus.lendo ? 'recarregando…' : 'recarregar'}
+						</button>
 					{/if}
+				</div>
+
+				{#if lista?.no_teto}
+					<p class="parcial" role="alert">
+						<b>Lista PARCIAL:</b>
+						{lista.onts.length} ONUs carregadas — o AMS pode ter mais. LTs e PONs podem faltar ou
+						estar incompletas.
+					</p>
 				{/if}
 
-				{#if ont && !ontDaArvore}{@render painelDetalhe()}{/if}
+				{#if lista && !lista.onts.length}
+					<p class="falha">
+						o AMS não devolveu ONUs nesta consulta — isso não prova que a OLT não tem.
+					</p>
+				{:else if lista && ams.pon === null}
+					<p class="meta">escolha uma PON na árvore à esquerda para ver a tabela das ONUs.</p>
+				{:else if lista && ams.pon === 'sem'}
+					{#if linhas.length}
+						{@render tabela(linhas)}
+					{:else}
+						<p class="meta">nenhuma ONU sem LT/PON nesta OLT.</p>
+					{/if}
+				{:else if lista && ams.pon && !ponAberta}
+					<p class="falha">a PON escolhida não está na lista atual — recarregue a OLT.</p>
+				{:else if ponAberta?.estado === 'sem_onu'}
+					<p class="meta">PON sem ONU no inventário do AMS (tipo ont).</p>
+				{:else if ponAberta?.estado === 'nao_carregada'}
+					<p class="falha">
+						PON não carregada: a lista não permite dizer se há ONU nela. Para uma ONU específica, use
+						a busca por serial.
+					</p>
+				{:else if ponAberta}
+					{@render tabela(linhas)}
+				{/if}
 			</div>
-			</div>
+
+			{#if ontDaArvore}{@render painelDetalhe()}{/if}
+		{/if}
+
+		<div class="bloco consulta">
+			<strong
+				>buscar ONT {criterio === 'serial' && !ams.olt
+					? 'em todo o servidor'
+					: ams.olt
+						? `em ${ams.olt.nome}`
+						: ''}</strong
+			>
+			<form class="linha" onsubmit={(e) => (e.preventDefault(), procurar())}>
+				<select bind:value={criterio} aria-label="critério da busca no AMS">
+					<option value="serial">Serial</option>
+					<option value="alias">Alias/descrição</option>
+				</select>
+				<input
+					bind:value={termo}
+					disabled={!ams.sel || (criterio === 'alias' && !ams.olt)}
+					class="mono"
+					aria-label="valor da busca no AMS"
+					autocomplete="off"
+					placeholder={criterio === 'alias' && !ams.olt
+						? 'alias exige escolher a OLT'
+						: criterio === 'serial'
+							? 'ex.: ALCL e 8 hexadecimais (todo o servidor)'
+							: 'trecho do alias (mín. 3)'}
+				/>
+				<button
+					type="submit"
+					disabled={!ams.sel || (criterio === 'alias' && !ams.olt) || !termo.trim() || buscando}
+				>
+					{buscando ? 'buscando…' : 'buscar'}
+				</button>
+			</form>
+
+			{#if erroBusca}<p class="falha" role="alert">{erroBusca}</p>{/if}
+			{#if busca}
+				<p class="meta">
+					origem {busca.origem} · {busca.olt ?? 'todo o servidor'} · {busca.criterio} “{busca.valor}” ·
+					{busca.itens.length} resultado(s){busca.no_teto ? ' (no teto: pode haver mais)' : ''}
+				</p>
+				{#if busca.itens.length}
+					<table>
+						<thead>
+							<tr>
+								{#if !busca.olt}<th>OLT</th>{/if}
+								<th>caminho</th><th>serial</th><th>alias</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each busca.itens as o, i (i)}
+								<tr class:sel={ont === o} onclick={() => abrirOnt(o)}>
+									<!-- o clique (ou Enter) no botão sobe para a linha: uma consulta só -->
+									{#if !busca.olt}
+										<td>{ondeEsta(o)}</td>
+									{/if}
+									<td>
+										<button class="link">{o.caminho ?? o.nome_amigavel ?? 'sem caminho'}</button>
+									</td>
+									<td class="mono">{o.serial ?? '—'}</td>
+									<td>{o.alias1 ?? o.alias2 ?? '—'}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				{/if}
+			{/if}
+
+			{#if ont && !ontDaArvore}{@render painelDetalhe()}{/if}
 		</div>
 	</section>
 {/if}
@@ -551,6 +563,13 @@
 		gap: 12px;
 		margin-bottom: 10px;
 	}
+	.pon-cab {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 10px;
+		margin-bottom: 6px;
+	}
 	h1 {
 		font-size: 15px;
 		font-weight: 600;
@@ -561,12 +580,6 @@
 		background: var(--cor-superficie);
 		padding: 8px 10px;
 		margin-bottom: 10px;
-	}
-	.colunas {
-		display: grid;
-		grid-template-columns: minmax(200px, 280px) 1fr;
-		gap: 10px;
-		align-items: start;
 	}
 	.fonte {
 		display: flex;
@@ -624,10 +637,6 @@
 		text-align: left;
 		padding: 4px 6px;
 	}
-	.olts input {
-		width: 100%;
-		margin: 6px 0;
-	}
 	ul {
 		list-style: none;
 		margin: 0;
@@ -639,13 +648,14 @@
 		width: 100%;
 		justify-content: space-between;
 	}
-	button.item.sel,
 	tr.sel {
 		background: var(--cor-fundo);
 		outline: 1px solid var(--cor-acento);
 	}
 	.linha {
 		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
 		gap: 8px;
 		margin-top: 6px;
 	}
@@ -673,39 +683,14 @@
 	tbody tr {
 		cursor: pointer;
 	}
-	.colunas > div {
-		min-width: 0;
-	}
 	.parcial {
 		border: 1px solid #b45309;
 		color: #b45309;
 		padding: 6px 8px;
 		margin: 6px 0;
 	}
-	.lt {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 4px;
-		margin: 6px 0;
-	}
-	.lt b {
-		min-width: 3.2em;
-	}
-	button.pon {
-		font-size: 11px;
-		padding: 1px 6px;
-	}
-	button.pon.vazia {
-		border-style: dashed;
-		color: var(--cor-texto-suave);
-	}
-	button.pon.sel {
-		background: var(--cor-fundo);
-		outline: 1px solid var(--cor-acento);
-	}
 	.tabela-pon {
-		max-height: 45vh;
+		max-height: 55vh;
 		overflow: auto;
 		margin-top: 4px;
 	}
