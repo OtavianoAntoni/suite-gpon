@@ -8,7 +8,7 @@ use gpon_app::ams::{
 };
 use gpon_app::ao_vivo::{ConfigAoVivo, FonteAoVivoEntrada};
 use gpon_app::ne::{
-    self, Aplicacao, AlarmeDto, AuditoriaDto, BuscaDto, CofreDto, ConectividadeDto, ConfirmacaoDto,
+    self, Aplicacao, AlarmeDto, AuditoriaDto, BuscaDto, BuscaTodasDto, CofreDto, ConectividadeDto, ConfirmacaoDto,
     DesempenhoDto, FonteDto,InventarioDto, MassivaDto, ModoAuthDto, OltDetalheDto, OltDto, OnuDto, OperacionalDto, OpticaDto,
     PaginaOnusDto, PedidoEntrada, PerfilDto, PonDto, PreviaDto,
 };
@@ -82,6 +82,16 @@ pub fn buscar_onu(
     valor: String,
 ) -> Result<BuscaDto, String> {
     ne::busca_de(&*app, &fonte, &criterio, &valor)
+}
+
+// `command(async)`: percorre várias OLTs pela rede, fora da thread da janela.
+#[tauri::command(async)]
+pub fn buscar_onu_em_todas(
+    app: tauri::State<'_, Aplicacao>,
+    criterio: String,
+    valor: String,
+) -> Result<BuscaTodasDto, String> {
+    ne::busca_em_todas_de(&*app, &criterio, &valor)
 }
 
 #[tauri::command]

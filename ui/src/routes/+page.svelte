@@ -20,6 +20,7 @@
 		type Alarme,
 		type AuditoriaItem,
 		type Busca,
+		type BuscaTodas,
 		type ConectividadeDto,
 		type Confirmacao,
 		type Fonte,
@@ -196,15 +197,17 @@
 
 	let criterio = $state<'sn' | 'alias' | 'vlan'>('sn');
 	let termo = $state('');
-	let busca = $state<Busca | null>(null);
+	/** A busca por SN em todas as OLTs traz também onde achou e o que não deu para consultar. */
+	let busca = $state<(Busca & Partial<BuscaTodas>) | null>(null);
 	let erroBusca = $state<string | null>(null);
+	let buscando = $state(false);
 	/** No NE ao vivo só a busca por SN tem comando medido. */
 	let buscaIndisponivel = $derived(aoVivo && criterio !== 'sn');
 	let dicaBusca = $derived(
-		!aoVivo
-			? 'Find by…'
-			: criterio === 'sn'
-				? 'SN completo (ex.: ALCL:0000AAAA)'
+		criterio === 'sn'
+			? 'SN em todas as OLTs (ex.: ALCL:0000AAAA)'
+			: !aoVivo
+				? 'Find by…'
 				: criterio === 'alias'
 					? 'alias/descrição vem do AMS'
 					: 'VLAN indisponível no NE ao vivo'
@@ -832,16 +835,43 @@
 	}
 
 	async function procurar() {
-		if (!ponte || !fonteSel || buscaIndisponivel) return;
+		// `buscando`: Enter repetido não pode abrir uma segunda volta pelas OLTs em paralelo (R1).
+		if (!ponte || buscando || buscaIndisponivel || !termo.trim()) return;
 		erroBusca = null;
 		busca = null;
+		buscando = true;
 		try {
-			busca = await ponte.buscar(fonteSel.id, criterio, termo);
-			registrar(`busca por ${criterio}: ${busca.itens.length} resultado(s)`);
+			// SN não pede OLT: o núcleo percorre todas. Alias/VLAN continuam na fonte escolhida.
+			busca =
+				criterio === 'sn' || !fonteSel
+					? await ponte.buscarEmTodas(criterio, termo)
+					: await ponte.buscar(fonteSel.id, criterio, termo);
+			const onde = busca.achada_em ? ` em ${busca.achada_em.rotulo}` : '';
+			const fora = busca.nao_consultadas?.length;
+			registrar(
+				`busca por ${criterio}: ${busca.itens.length} resultado(s)${onde}${fora ? `; ${fora} fonte(s) não consultada(s)` : ''}`
+			);
 		} catch (e) {
 			erroBusca = String(e).replace(/^Error:\s*/, '');
 			registrar(`busca por ${criterio}: ${erroBusca}`, 'erro');
+		} finally {
+			buscando = false;
 		}
+	}
+
+	/** Abre a ONU do resultado com a fonte onde ela foi achada selecionada. */
+	function abrirResultado(u: Onu) {
+		const achado = busca;
+		const onde = achado?.achada_em;
+		if (onde) {
+			const f = fontes.find((x) => x.id === onde.id);
+			// Sem a fonte certa não se abre: a ficha seria lida de outra OLT.
+			if (!f) return registrar(`fonte ${onde.rotulo} não está mais na árvore`, 'erro');
+			area = 'inventario';
+			void abrirFonte(f); // seleciona já (o que limpa a busca) e depois lê as OLTs da árvore
+			busca = achado;
+		}
+		verOnu(u);
 	}
 
 	async function carregarAlarmes() {
@@ -1207,7 +1237,7 @@
 			/>
 			<button
 				type="submit"
-				disabled={!termo.trim() || buscaIndisponivel}
+				disabled={!termo.trim() || buscaIndisponivel || buscando}
 				title={buscaIndisponivel
 					? 'no NE ao vivo só a busca por SN tem comando medido; alias/descrição vem do AMS'
 					: undefined}>buscar</button
@@ -1712,33 +1742,51 @@
 				{/if}
 			{/snippet}
 
-			{#if busca || erroBusca}
+			{#if busca || erroBusca || buscando}
 				<section class="busca-caixa" data-resultado="busca">
 					<header class="linha">
-						<strong>busca por {criterio}</strong>
+						<strong>busca por {busca?.criterio ?? criterio}</strong>
 						{@render origem(busca?.modulo, busca?.criterio === 'sn' ? 'find_onu_by_sn' : undefined)}
 						<button class="link" onclick={() => ((busca = null), (erroBusca = null))}>fechar</button>
 					</header>
-					{#if erroBusca}
+					{#if buscando}
+						<p class="vazio">consultando…</p>
+					{:else if erroBusca}
 						<p class="erro-linha">{erroBusca}</p>
 					{:else if busca}
 						{#if busca.aviso}<p class="aviso-linha">{busca.aviso}</p>{/if}
-						<table class="tabela">
-							<thead>
-								<tr><th>SN</th><th>nome</th><th>ONU</th><th>estado</th><th>último registro</th></tr>
-							</thead>
-							<tbody>
-								{#each busca.itens as u (u.id)}
-									<tr class="clicavel" onclick={() => verOnu(u)}>
-										<td class="mono">{u.sn}</td>
-										<td>{u.nome}</td>
-										<td>{caminhoPon(u.rack, u.subrack, u.slot, u.porta)}</td>
-										<td>{u.estado}</td>
-										<td>{horaCurta(u.ultima_queda)}</td>
+						{#if busca.itens.length}
+							<table class="tabela">
+								<thead>
+									<tr>
+										{#if busca.achada_em}<th>OLT / fonte</th>{/if}
+										<th>SN</th><th>nome</th><th>ONU</th><th>estado</th><th>último registro</th>
 									</tr>
+								</thead>
+								<tbody>
+									{#each busca.itens as u (u.id)}
+										<tr class="clicavel" onclick={() => abrirResultado(u)}>
+											{#if busca.achada_em}
+												<td title={busca.achada_em.id}>{busca.achada_em.rotulo} · {busca.achada_em.host}</td>
+											{/if}
+											<td class="mono">{u.sn}</td>
+											<td>{u.nome}</td>
+											<td>{caminhoPon(u.rack, u.subrack, u.slot, u.porta)}</td>
+											<td>{u.estado}</td>
+											<td>{horaCurta(u.ultima_queda)}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						{/if}
+						{#if busca.nao_consultadas?.length}
+							<p class="aviso-linha">não consultadas ({busca.nao_consultadas.length}):</p>
+							<ul>
+								{#each busca.nao_consultadas as n (n.fonte.id)}
+									<li>{n.fonte.rotulo} · {n.fonte.host} — {n.motivo}</li>
 								{/each}
-							</tbody>
-						</table>
+							</ul>
+						{/if}
 					{/if}
 				</section>
 			{/if}

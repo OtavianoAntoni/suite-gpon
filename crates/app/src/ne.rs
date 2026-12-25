@@ -450,6 +450,37 @@ pub struct BuscaDto {
     pub modulo: String,
 }
 
+/// A fonte/OLT por onde a busca geral passou.
+#[derive(Serialize, Debug, Clone)]
+pub struct FonteBuscaDto {
+    pub id: String,
+    pub rotulo: String,
+    pub host: String,
+}
+
+/// Fonte que **não respondeu** à busca (sem sessão, recusa, erro): não é "não achou".
+#[derive(Serialize, Debug)]
+pub struct NaoConsultadaDto {
+    pub fonte: FonteBuscaDto,
+    pub motivo: String,
+}
+
+/// Resultado da busca por SN em todas as fontes ([`busca_em_todas_de`]).
+#[derive(Serialize, Debug)]
+pub struct BuscaTodasDto {
+    pub criterio: String,
+    pub valor: String,
+    /// Vazio = nenhuma fonte consultada devolveu a ONU.
+    pub itens: Vec<OnuDto>,
+    pub aviso: Option<String>,
+    pub modulo: String,
+    /// Onde a ONU foi achada — vale para todos os `itens`.
+    pub achada_em: Option<FonteBuscaDto>,
+    /// Fontes que responderam, na ordem da consulta.
+    pub consultadas: Vec<FonteBuscaDto>,
+    pub nao_consultadas: Vec<NaoConsultadaDto>,
+}
+
 #[derive(Serialize, Debug)]
 pub struct QuedaDto {
     /// Id da ONU — é o que permite clicar na linha e abrir o cliente (§7.4).
@@ -775,33 +806,108 @@ pub fn busca_de(
 ) -> Result<BuscaDto, String> {
     let ne = app.ne(fonte)?;
     let t = ne.transporte()?;
+    // "não achei" e "não existe nesta fase" são coisas diferentes para o operador.
+    buscar_no_ne(&ne, t, criterio, valor).map_err(falha)
+}
+
+/// `find_onu_by_sn` em **todas** as fontes, uma de cada vez e na ordem do cadastro, parando na
+/// primeira que devolver a ONU. O operador não precisa saber em qual OLT o cliente está.
+///
+/// R1: cada fonte gasta só o que [`busca_de`] já gasta, e fonte sem sessão **não** abre login —
+/// nem a reconexão automática: a lista é lida com [`Aplicacao::nes`], que não toca na rede.
+pub fn busca_em_todas_de(
+    app: &Aplicacao,
+    criterio: &str,
+    valor: &str,
+) -> Result<BuscaTodasDto, String> {
+    if criterio != "sn" {
+        return Err(format!(
+            "a busca em todas as OLTs é só por SN; para buscar por {criterio}, escolha a OLT na árvore"
+        ));
+    }
+    if valor.trim().is_empty() {
+        return Err("informe o SN".into());
+    }
+
+    let mut r = BuscaTodasDto {
+        criterio: criterio.into(),
+        valor: valor.into(),
+        itens: Vec::new(),
+        aviso: None,
+        modulo: Module::A.tag().to_string(),
+        achada_em: None,
+        consultadas: Vec::new(),
+        nao_consultadas: Vec::new(),
+    };
+    for ne in app.nes() {
+        let fonte = FonteBuscaDto {
+            id: ne.fonte.as_str().to_string(),
+            rotulo: ne.rotulo.clone(),
+            host: ne.host.clone(),
+        };
+        let Some(t) = ne.transporte.as_deref() else {
+            let motivo = ne.motivo_sem_sessao.as_deref().unwrap_or("sessão não aberta");
+            r.nao_consultadas
+                .push(NaoConsultadaDto { fonte, motivo: format!("sem sessão: {motivo}") });
+            continue;
+        };
+        match buscar_no_ne(&ne, t, criterio, valor) {
+            Ok(achado) => {
+                r.consultadas.push(fonte.clone());
+                r.achada_em = Some(fonte);
+                r.itens = achado.itens;
+                r.aviso = achado.aviso;
+                r.modulo = achado.modulo;
+                return Ok(r);
+            }
+            Err(TransportError::NaoEncontrado { .. }) => r.consultadas.push(fonte),
+            Err(e) => r.nao_consultadas.push(NaoConsultadaDto { fonte, motivo: falha(e) }),
+        }
+    }
+
+    let rotulos: Vec<&str> = r.consultadas.iter().map(|f| f.rotulo.as_str()).collect();
+    r.aviso = Some(match rotulos.len() {
+        0 => "nenhuma OLT pôde ser consultada: não dá para dizer se o SN existe".to_string(),
+        1 => format!("SN não encontrado na única OLT consultada ({})", rotulos[0]),
+        n => format!("SN não encontrado nas {n} OLTs consultadas ({})", rotulos.join(", ")),
+    });
+    Ok(r)
+}
+
+/// A busca numa fonte já com sessão — o mesmo caminho para uma OLT e para todas.
+fn buscar_no_ne(
+    ne: &Ne,
+    t: &dyn Transport,
+    criterio: &str,
+    valor: &str,
+) -> Result<BuscaDto, TransportError> {
     let crit = match criterio {
         "alias" => CriterioBusca::Alias,
         "vlan" => CriterioBusca::Vlan,
         _ => CriterioBusca::Sn,
     };
     let cmd = CanonicalCmd::BuscarOnu {
-        source: SourceId::novo(fonte),
+        source: ne.fonte.clone(),
         criterio: crit,
         valor: valor.to_string(),
     };
 
-    match bloquear(t.exec(cmd)) {
-        Ok(CanonicalResult::Onu(o)) => Ok(BuscaDto {
+    match bloquear(t.exec(cmd))? {
+        CanonicalResult::Onu(o) => Ok(BuscaDto {
             criterio: criterio.into(),
             valor: valor.into(),
             itens: vec![onu_dto(&o)],
             aviso: None,
             modulo: ne.modulo(),
         }),
-        Ok(CanonicalResult::OnuParcial { onu, aviso }) => Ok(BuscaDto {
+        CanonicalResult::OnuParcial { onu, aviso } => Ok(BuscaDto {
             criterio: criterio.into(),
             valor: valor.into(),
             itens: vec![onu_dto(&onu)],
             aviso: Some(aviso),
             modulo: ne.modulo(),
         }),
-        Ok(CanonicalResult::Onus { itens, .. }) => Ok(BuscaDto {
+        CanonicalResult::Onus { itens, .. } => Ok(BuscaDto {
             criterio: criterio.into(),
             valor: valor.into(),
             aviso: Some(format!(
@@ -811,9 +917,10 @@ pub fn busca_de(
             itens: itens.iter().map(onu_dto).collect(),
             modulo: ne.modulo(),
         }),
-        Ok(outro) => Err(format!("busca devolveu {}", outro.tipo())),
-        // "não achei" e "não existe nesta fase" são coisas diferentes para o operador.
-        Err(e) => Err(falha(e)),
+        outro => Err(TransportError::RespostaInvalida {
+            esperado: "ONU na busca",
+            recebido: outro.tipo().to_string(),
+        }),
     }
 }
 
@@ -1831,6 +1938,152 @@ mod testes {
         app.nes.write().unwrap().push(ne_ao_vivo());
         let e = busca_de(&app, "ne-teste", "sn", "ALCL:1").err().expect("sem busca no replay");
         assert!(e.contains("find_onu_by_sn") && e.contains("AMS"), "{e}");
+    }
+
+    // ---------- busca por SN em todas as OLTs ----------
+
+    const SN_BUSCADO: &str = "ALCL:0000AAAA";
+    const CMD_INDICE: &str = "show equipment ont index sn:ALCL:0000AAAA";
+    const CMD_PON: &str = "show equipment ont status pon 1/1/1/1 xml";
+
+    type Pedidos = Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// Aplicação só com as fontes ao vivo dadas (sem as fixtures embutidas).
+    fn so_com(fontes: Vec<Arc<Ne>>) -> Aplicacao {
+        let app = app();
+        *app.nes.write().unwrap() = fontes;
+        app
+    }
+
+    /// Fonte do adaptador A sobre o replay; `tem` decide o que o índice do serial devolve.
+    fn fonte_a(id: &str, tem: bool) -> (Arc<Ne>, Pedidos) {
+        use gpon_nokia_cli::adaptador::AdaptadorA;
+        use gpon_nokia_cli::replay::{ReplaySessao, FIXTURES_7360};
+        use gpon_nokia_cli::transport::{CliConfig, CliTransport};
+        let vazio = include_str!("../../nokia-cli/fixtures/ont_index_sn.txt")
+            .replace("sn:ALCL:0000AAAA   1/1/1/1/9", "")
+            .replace("index count : 1", "index count : 0");
+        let mut gravacoes = FIXTURES_7360.to_vec();
+        if !tem {
+            gravacoes.retain(|(c, _)| *c != CMD_INDICE);
+            gravacoes.push((CMD_INDICE, vazio.as_str()));
+        }
+        let cli = ReplaySessao::nova(&gravacoes);
+        let pedidos = cli.pedidos();
+        let cli = CliTransport::novo(CliConfig::padrao(id, id, "10.0.0.11"), Box::new(cli));
+        let mut ne = Arc::into_inner(ne_ao_vivo()).expect("único dono");
+        ne.fonte = SourceId::novo(id);
+        ne.rotulo = format!("OLT {id}");
+        ne.olt_ids = vec![OltId::novo(id)];
+        ne.transporte = Some(Box::new(AdaptadorA::novo(cli, None)));
+        (Arc::new(ne), pedidos)
+    }
+
+    fn fonte_sem_sessao(id: &str) -> Arc<Ne> {
+        let mut ne = Arc::into_inner(ne_ao_vivo()).expect("único dono");
+        ne.fonte = SourceId::novo(id);
+        ne.rotulo = format!("OLT {id}");
+        ne.transporte = None;
+        ne.motivo_sem_sessao = Some("login CLI recusado".into());
+        Arc::new(ne)
+    }
+
+    fn ids(fontes: &[FonteBuscaDto]) -> Vec<&str> {
+        fontes.iter().map(|f| f.id.as_str()).collect()
+    }
+
+    fn enviados(p: &Pedidos) -> Vec<String> {
+        p.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn busca_geral_para_na_primeira_olt_que_acha_na_ordem_do_cadastro() {
+        let (a, pa) = fonte_a("a", false);
+        let (b, pb) = fonte_a("b", true);
+        let (c, pc) = fonte_a("c", true);
+        let r = busca_em_todas_de(&so_com(vec![a, b, c]), "sn", SN_BUSCADO).expect("busca");
+
+        let onde = r.achada_em.expect("achada");
+        assert_eq!((onde.id.as_str(), onde.rotulo.as_str()), ("b", "OLT b"));
+        assert_eq!(onde.host, "10.0.0.11");
+        assert_eq!((r.itens.len(), r.itens[0].id.as_str()), (1, "ont-1-1-1-1-9"));
+        assert_eq!(ids(&r.consultadas), ["a", "b"]);
+        assert!(r.nao_consultadas.is_empty());
+        // R1: 1 índice onde não tem; índice + PON do AID onde tem; nada depois.
+        assert_eq!(enviados(&pa), [CMD_INDICE]);
+        assert_eq!(enviados(&pb), [CMD_INDICE, CMD_PON]);
+        assert!(enviados(&pc).is_empty(), "achou em b: c não pode ser consultada");
+    }
+
+    #[test]
+    fn busca_geral_sem_resultado_diz_quantas_e_quais_olts() {
+        let (a, pa) = fonte_a("a", false);
+        let (b, pb) = fonte_a("b", false);
+        let r = busca_em_todas_de(&so_com(vec![a, b]), "sn", SN_BUSCADO).expect("busca");
+
+        assert!(r.itens.is_empty() && r.achada_em.is_none() && r.nao_consultadas.is_empty());
+        assert_eq!(
+            r.aviso.as_deref(),
+            Some("SN não encontrado nas 2 OLTs consultadas (OLT a, OLT b)")
+        );
+        assert_eq!((enviados(&pa), enviados(&pb)), (vec![CMD_INDICE.into()], vec![CMD_INDICE.into()]));
+    }
+
+    #[test]
+    fn busca_geral_segue_apos_fonte_sem_sessao_ou_com_erro_e_nao_mistura_com_nao_achou() {
+        let (a, _) = fonte_a("a", false);
+        let (c, pc) = fonte_a("c", true);
+        let r = busca_em_todas_de(&so_com(vec![a, fonte_sem_sessao("b"), c]), "sn", SN_BUSCADO)
+            .expect("fonte sem sessão não derruba a busca");
+        assert_eq!(r.achada_em.expect("achada").id, "c");
+        assert_eq!(ids(&r.consultadas), ["a", "c"]);
+        assert_eq!(r.nao_consultadas.len(), 1);
+        assert_eq!(r.nao_consultadas[0].fonte.id, "b");
+        assert_eq!(r.nao_consultadas[0].motivo, "sem sessão: login CLI recusado");
+        assert_eq!(enviados(&pc), [CMD_INDICE, CMD_PON]);
+
+        // Erro do NE (o replay sem evidência vira falha de rede) também é "não consultada".
+        let (ruim, _) = fonte_a("ruim", true);
+        let r = busca_em_todas_de(&so_com(vec![ruim]), "sn", "ALCL:0000BBBB").expect("busca");
+        assert!(r.consultadas.is_empty());
+        assert!(r.nao_consultadas[0].motivo.contains("falha de rede"), "{:?}", r.nao_consultadas);
+        let aviso = r.aviso.unwrap();
+        assert!(aviso.starts_with("nenhuma OLT pôde ser consultada"), "{aviso}");
+    }
+
+    #[test]
+    fn busca_geral_so_aceita_sn_e_nao_envia_comando() {
+        let (a, pa) = fonte_a("a", true);
+        let app = so_com(vec![a]);
+        for criterio in ["alias", "vlan"] {
+            let e = busca_em_todas_de(&app, criterio, "cliente-0005").expect_err(criterio);
+            assert!(e.contains("só por SN"), "{e}");
+            // Numa fonte só, a recusa continua a de hoje.
+            let e = busca_de(&app, "a", criterio, "cliente-0005").err().expect(criterio);
+            assert!(e.contains("find_onu_by_sn") && e.contains("AMS"), "{e}");
+        }
+        assert!(busca_em_todas_de(&app, "sn", "  ").is_err());
+        assert!(enviados(&pa).is_empty());
+    }
+
+    #[test]
+    fn busca_geral_nas_fixtures_acha_a_onu_de_outra_fonte_sem_escolher_olt() {
+        let app = app();
+        let fontes = fontes_de(&app);
+        let (primeira, segunda) = (&fontes[0].id, &fontes[1].id);
+        let olt = olts_de(&app, segunda).unwrap()[0].id.clone();
+        let sn = onus_da_pon(&app, segunda, &olt, None, None, OrdemOnu::Sn)
+            .unwrap()
+            .itens
+            .into_iter()
+            .map(|o| o.sn)
+            .find(|sn| busca_de(&app, primeira, "sn", sn).is_err())
+            .expect("uma ONU que só existe na segunda fixture");
+
+        let r = busca_em_todas_de(&app, "sn", &sn).expect("busca");
+        assert_eq!(&r.achada_em.expect("achada").id, segunda);
+        assert_eq!(r.itens[0].sn, sn);
+        assert_eq!(ids(&r.consultadas), [primeira.as_str(), segunda.as_str()]);
     }
 
     #[test]

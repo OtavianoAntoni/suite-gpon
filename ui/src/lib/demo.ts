@@ -8,6 +8,7 @@ import type {
 	Alarme,
 	AuditoriaItem,
 	Busca,
+	BuscaTodas,
 	Cluster,
 	ConectividadeDto,
 	ConfigFonteAoVivo,
@@ -204,6 +205,24 @@ export const ponteDemo: Ponte = {
 			itens,
 			aviso: itens.length > 1 ? `ALIAS não é único: ${itens.length} ONUs atendem a este texto` : null,
 			modulo: 'A'
+		};
+	},
+	async buscarEmTodas(criterio, valor): Promise<BuscaTodas> {
+		if (criterio !== 'sn') {
+			throw new Error(`a busca em todas as OLTs é só por SN; para buscar por ${criterio}, escolha a OLT na árvore`);
+		}
+		const alvo = valor.trim().toLowerCase();
+		const itens = ONUS.filter((o) => o.sn.toLowerCase() === alvo);
+		const fonte = { id: FONTE.id, rotulo: FONTE.rotulo, host: FONTE.host };
+		return {
+			criterio,
+			valor,
+			itens,
+			aviso: itens.length ? null : `SN não encontrado na única OLT consultada (${FONTE.rotulo})`,
+			modulo: 'A',
+			achada_em: itens.length ? fonte : null,
+			consultadas: [fonte],
+			nao_consultadas: []
 		};
 	},
 	async alarmes(): Promise<Alarme[]> {

@@ -156,6 +156,7 @@ pub fn run() {
             comandos::detalhe_onu,
             comandos::listar_onus,
             comandos::buscar_onu,
+            comandos::buscar_onu_em_todas,
             comandos::massiva,
             comandos::listar_alarmes,
             comandos::testar_conexao,

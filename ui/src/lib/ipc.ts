@@ -182,6 +182,16 @@ export type Busca = {
 	modulo: string;
 };
 
+export type FonteBusca = { id: string; rotulo: string; host: string };
+
+/** Busca por SN em todas as fontes. `itens` vazio = nenhuma consultada devolveu a ONU. */
+export type BuscaTodas = Busca & {
+	achada_em: FonteBusca | null;
+	consultadas: FonteBusca[];
+	/** Sem sessão, recusa ou erro: não é "não achou". */
+	nao_consultadas: { fonte: FonteBusca; motivo: string }[];
+};
+
 export type Queda = {
 	/** Id da ONU: é o que a tela usa para abrir o cliente ao clicar em SN/ALIAS. */
 	id: string;
@@ -367,6 +377,8 @@ export type Ponte = {
 	pons(fonte: string, olt: string): Promise<Pon[]>;
 	onus(fonte: string, olt: string, pon?: { rack: number; subrack: number; slot: number; porta: number }, ordem?: string): Promise<PaginaOnus>;
 	buscar(fonte: string, criterio: string, valor: string): Promise<Busca>;
+	/** Só SN: o núcleo consulta as fontes em sequência até achar. */
+	buscarEmTodas(criterio: string, valor: string): Promise<BuscaTodas>;
 	massiva(fonte: string, olt: string, pon: { rack: number; subrack: number; slot: number; porta: number }, janelaMin: number): Promise<Massiva>;
 	alarmes(fonte: string, filtro?: string): Promise<Alarme[]>;
 	previaEscrita(pedido: PedidoEscrita): Promise<Previa>;
@@ -419,6 +431,7 @@ export const ponte: Ponte = {
 			ordem
 		}),
 	buscar: (fonte, criterio, valor) => real<Busca>('buscar_onu', { fonte, criterio, valor }),
+	buscarEmTodas: (criterio, valor) => real<BuscaTodas>('buscar_onu_em_todas', { criterio, valor }),
 	massiva: (fonte, olt, pon, janelaMin) =>
 		real<Massiva>('massiva', {
 			fonte,

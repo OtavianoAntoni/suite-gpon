@@ -661,6 +661,22 @@ mod tests {
         }
     }
 
+    /// R1: a busca em todas as OLTs não gasta login, nem a reconexão automática pendente.
+    #[test]
+    fn busca_geral_com_sessao_caida_nao_abre_login() {
+        let b = Banca::nova("busca-geral");
+        b.cadastrar(entrada());
+        travar(&b.roteiro).derrubar = true;
+        assert!(b.ler_do_ne().is_err());
+        b.chamadas();
+
+        let r = crate::ne::busca_em_todas_de(&b.app, "sn", "ALCL:0000AAAA").unwrap();
+        let fora = r.nao_consultadas.iter().find(|n| n.fonte.id == ID).expect("listada à parte");
+        assert!(fora.motivo.contains("a sessão CLI caiu"), "{}", fora.motivo);
+        let chamadas = b.chamadas();
+        assert!(!chamadas.iter().any(|c| c == "login" || c == "ler"), "{chamadas:?}");
+    }
+
     #[test]
     fn remover_fonte_tira_config_segredos_e_sessao() {
         let b = Banca::nova("remover");

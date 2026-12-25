@@ -716,3 +716,34 @@ fechado antes de despachar; ele não tocou nos arquivos do orquestrador.
   de unidade/fixtures); a tabela rola na horizontal para chegar a `locId`/`moid`.
 - O aviso `fonte AMS 'mob' sem sessão: credencial ausente no cofre` é de **fonte ao vivo** (NE), não
   do servidor NM — o servidor Sumicity conectou e leu normalmente.
+
+## 2026-12-25 (2) — SN na barra do topo consulta todas as OLTs
+
+O dono: *“o certo é o usuário não saber qual OLT e consultar em todas até retornar seu equipamento
+na OLT correta”*. Antes a barra exigia uma fonte escolhida e só olhava nela.
+
+### O que mudou
+
+| Onde | Como ficou |
+|---|---|
+| `crates/app/src/ne.rs` | `busca_em_todas_de`: fontes **em sequência**, na ordem do cadastro, **para na primeira** que devolver a ONU. `busca_de` (uma fonte) segue, pelo mesmo `buscar_no_ne` |
+| R1 | por fonte, só o que a busca de uma fonte já gasta (1 `ont index`; + 1 PON do AID onde achar). Fonte sem sessão **não** abre login, nem a reconexão automática pendente |
+| resultado | `achada_em` (rótulo, host, id), `consultadas`, `nao_consultadas` com motivo. Sem sessão, recusa e erro **não** contam como “não achou” |
+| critério | só SN; alias/VLAN continuam na fonte escolhida (e recusados no NE ao vivo) |
+| `src-tauri` / `ui` | comando `buscar_onu_em_todas` (`async`, fora da thread da janela); coluna “OLT / fonte”; clicar seleciona a fonte onde achou; um clique/Enter repetido não abre segunda volta |
+
+### Prova
+
+Só com mock/replay (`cargo test`, `scripts/verificar.sh`, `npm run check`): contagem de comandos por
+OLT (1 / 2 / 0 quando a segunda acha) e nenhum login com sessão caída.
+
+### Aberto
+
+- **Não provado em NE real** nem visto na tela.
+- As fixtures embutidas continuam na lista de fontes: são consultadas primeiro e aparecem na
+  contagem de “OLTs consultadas”.
+- Sessão caída aparece como não consultada; quem reconecta é o operador (ou a próxima operação na
+  própria fonte).
+- Não há cancelar nem progresso por OLT: com muitas OLTs ou NE mudo a resposta demora.
+- O formato do NE para serial **inexistente** (`index count : 0`) é o que o parser aceita; não há
+  transcrição medida desse caso. Se o NE responder de outro jeito, a OLT sai como não consultada.
