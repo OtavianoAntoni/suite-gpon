@@ -91,7 +91,7 @@ export type Destino = { ok: true; tela: Tela; foco: boolean } | { ok: false; mot
 
 const EXIGE: Partial<Record<Tela, [keyof Contexto, string]>> = {
 	fonte: ['temFonte', 'selecione uma fonte na árvore primeiro'],
-	busca: ['temFonte', 'a busca do topo precisa de uma fonte direta selecionada na árvore'],
+	busca: ['temFonte', 'a busca do topo precisa de um servidor NM ou de uma fonte na árvore'],
 	perfis: ['temFonte', 'selecione uma fonte na árvore primeiro'],
 	alarmes: ['temFonte', 'selecione uma fonte na árvore primeiro'],
 	olt: ['temOlt', 'selecione uma OLT na árvore primeiro'],
@@ -108,7 +108,9 @@ export function destinoDe(id: string, ctx: Contexto): Destino {
 	const usaFonte = !['inventario', 'ams', 'servidor'].includes(rota.tela);
 	if (usaFonte && ctx.temFonte && ctx.moduloNaoServe) return { ok: false, motivo: ctx.moduloNaoServe };
 	const exige = EXIGE[rota.tela];
-	if (exige && !ctx[exige[0]]) return { ok: false, motivo: exige[1] };
+	// a barra do topo também busca só com o servidor AMS
+	const buscaNoAms = rota.tela === 'busca' && ctx.temServidorAms;
+	if (exige && !ctx[exige[0]] && !buscaNoAms) return { ok: false, motivo: exige[1] };
 	if (rota.escrita && ctx.aoVivo)
 		return { ok: false, motivo: 'escrita desligada em fonte ao vivo nesta versão' };
 	return { ok: true, tela: rota.tela, foco: !!rota.foco };

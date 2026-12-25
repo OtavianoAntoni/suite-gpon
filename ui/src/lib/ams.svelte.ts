@@ -7,6 +7,7 @@ import {
 	ponteAms,
 	type FonteAms,
 	type OltAms,
+	type OntAms,
 	type OntDaOltAms,
 	type OntsDaOltAms
 } from '#lib/ipc';
@@ -22,6 +23,8 @@ export const ams = $state({
 	pon: null as { lt: number; pon: number } | 'sem' | null,
 	/** ONT aberta (linha da árvore/tabela). */
 	ont: null as OntDaOltAms | null,
+	/** ONT aberta pela busca do topo que não está na lista da árvore: o painel lê pelo `moid`. */
+	achada: null as OntAms | null,
 	filtro: '',
 	lendo: false,
 	erro: null as string | null
@@ -50,6 +53,7 @@ let pedidoOnus = 0;
 function limparEscolha() {
 	ams.pon = null;
 	ams.ont = null;
+	ams.achada = null;
 }
 
 export function descartarOnusDeOutraOlt() {
@@ -110,13 +114,39 @@ export async function escolherOlt(o: OltAms | null) {
 export function selecionarPon(sel: { lt: number; pon: number } | 'sem' | null) {
 	ams.pon = sel;
 	ams.ont = null;
+	ams.achada = null;
 }
 
 /** Abre/fecha a ONT na árvore/tabela. */
 export function selecionarOnt(o: OntDaOltAms | null) {
 	ams.ont = o;
+	ams.achada = null;
 }
 
+/** Só o último resultado clicado abre. */
+let pedidoAchada = 0;
+
+/**
+ * Abre um resultado AMS da busca do topo: escolhe a OLT dele (mesma carga do clique na árvore) e a
+ * ONT na PON. Sem a OLT ou a ONT na lista, o painel mostra o detalhe pelo `moid`.
+ */
+export async function abrirOntDaBusca(o: OntAms) {
+	const meu = ++pedidoAchada;
+	const fonte = ams.sel;
+	const olt = ams.olts.find((x) => x.ne_id === o.ne_id) ?? null;
+	await escolherOlt(olt);
+	// O operador já foi para outro lugar enquanto a lista carregava.
+	if (meu !== pedidoAchada || ams.sel !== fonte || ams.olt?.ne_id !== olt?.ne_id) return;
+	const i = olt && o.moid ? (onus.dados?.onts.findIndex((x) => x.moid === o.moid) ?? -1) : -1;
+	const u = i >= 0 ? onus.dados?.onts[i] : undefined;
+	if (!u) {
+		limparEscolha();
+		ams.achada = o;
+		return;
+	}
+	selecionarPon(u.lt === null || u.pon === null ? 'sem' : { lt: u.lt, pon: u.pon });
+	selecionarOnt({ ...u });
+}
 export function servidorAtivo(): FonteAms | null {
 	return ams.servidores.find((s) => s.id === ams.sel) ?? null;
 }

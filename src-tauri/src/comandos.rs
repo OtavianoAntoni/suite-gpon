@@ -4,11 +4,12 @@
 //! lugar errado (o núcleo é `crates/app`, que roda em teste sem Tauri).
 
 use gpon_app::ams::{
-    BuscaAmsDto, FonteAmsDto, FonteAmsEntrada, OltAmsDto, OntAmsDto, OntsDoNeDto,
+    FonteAmsDto, FonteAmsEntrada, OltAmsDto, OntAmsDto, OntsDoNeDto,
 };
 use gpon_app::ao_vivo::{ConfigAoVivo, FonteAoVivoEntrada};
+use gpon_app::busca::{self, BuscaGeralDto, ContextoBusca};
 use gpon_app::ne::{
-    self, Aplicacao, AlarmeDto, AuditoriaDto, BuscaDto, BuscaTodasDto, CofreDto, ConectividadeDto, ConfirmacaoDto,
+    self, Aplicacao, AlarmeDto, AuditoriaDto, CofreDto, ConectividadeDto, ConfirmacaoDto,
     DesempenhoDto, FonteDto,InventarioDto, MassivaDto, ModoAuthDto, OltDetalheDto, OltDto, OnuDto, OperacionalDto, OpticaDto,
     PaginaOnusDto, PedidoEntrada, PerfilDto, PonDto, PreviaDto,
 };
@@ -74,26 +75,23 @@ pub fn listar_onus(
     ne::onus_da_pon(&*app, &fonte, &olt, pon, filtro, ordem)
 }
 
-#[tauri::command]
-pub fn buscar_onu(
-    app: tauri::State<'_, Aplicacao>,
-    fonte: String,
-    criterio: String,
-    valor: String,
-) -> Result<BuscaDto, String> {
-    ne::busca_de(&*app, &fonte, &criterio, &valor)
-}
-
-// `command(async)`: percorre várias OLTs pela rede, fora da thread da janela.
+// `command(async)`: fala com o AMS e com as OLTs, fora da thread da janela.
 #[tauri::command(async)]
-pub fn buscar_onu_em_todas(
+pub fn buscar_geral(
     app: tauri::State<'_, Aplicacao>,
     criterio: String,
     valor: String,
-) -> Result<BuscaTodasDto, String> {
-    ne::busca_em_todas_de(&*app, &criterio, &valor)
+    servidor: Option<String>,
+    ne: Option<i64>,
+    fonte: Option<String>,
+) -> Result<BuscaGeralDto, String> {
+    let contexto = ContextoBusca {
+        servidor: servidor.as_deref(),
+        ne_id: ne,
+        fonte: fonte.as_deref(),
+    };
+    busca::busca_geral_de(&app, &criterio, &valor, contexto)
 }
-
 #[tauri::command]
 pub fn massiva(
     app: tauri::State<'_, Aplicacao>,
@@ -315,18 +313,6 @@ pub fn listar_olts_ams(
     fonte: String,
 ) -> Result<Vec<OltAmsDto>, String> {
     app.olts_ams_de(&fonte)
-}
-
-/// O argumento da tela é `ne` (neId da OLT escolhida).
-#[tauri::command(async)]
-pub fn buscar_ont_ams(
-    app: tauri::State<'_, Aplicacao>,
-    fonte: String,
-    ne: Option<i64>,
-    criterio: String,
-    valor: String,
-) -> Result<BuscaAmsDto, String> {
-    app.buscar_ont_ams(&fonte, ne, &criterio, &valor)
 }
 
 /// As ONUs de uma OLT (LT > PON > ONU). Uma consulta ao AMS, só quando o operador pede.

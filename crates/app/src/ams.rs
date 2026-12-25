@@ -724,6 +724,22 @@ pub fn caminho_legivel(nome_amigavel: &str) -> Option<String> {
     ))
 }
 
+/// Posição pelo `moid` para o `findCustomers`, que não manda `friendlyName`: a mesma regra da
+/// árvore (`slotNr` − 2 = LT, `portNr` = PON).
+pub(crate) fn caminho_do_moid(moid: &str) -> Option<String> {
+    let parte = |nome: &str| -> Option<u32> {
+        moid.split('/')
+            .find_map(|p| p.strip_prefix(nome)?.strip_prefix('='))?
+            .parse()
+            .ok()
+    };
+    let lt = parte("slotNr")?
+        .checked_sub(SLOTS_ANTES_DA_LT)
+        .filter(|&lt| lt > 0)?;
+    let (pon, ont) = (parte("portNr")?, parte("ontNr")?);
+    Some(format!("LT{lt} · PON {pon} · ONT {ont} (pelo moid)"))
+}
+
 fn ont_dto(a: &Achado) -> OntAmsDto {
     let util = |v: &str| !v.is_empty() && v != "null";
     // Cada campo nomeado: o primeiro valor útil, na ordem de preferência dos nomes.
@@ -1107,21 +1123,23 @@ impl Aplicacao {
 }
 
 #[cfg(test)]
-mod testes {
+pub(crate) mod testes {
     use super::*;
     use gpon_cofre::CofreEmMemoria;
 
     /// O que o AMS de mentira faz e o que registrou.
     #[derive(Default)]
-    struct Roteiro {
-        chamadas: Vec<String>,
+    pub(crate) struct Roteiro {
+        pub(crate) chamadas: Vec<String>,
+        /// A busca por serial no servidor não acha nada.
+        pub(crate) vazio: bool,
         /// Certificado fixado que cada login recebeu.
         certificados: Vec<Option<String>>,
         recusar: bool,
         /// Login recusado por limite de sessões (o texto diz).
         limite: bool,
         /// Login falha por transporte.
-        sem_rede: bool,
+        pub(crate) sem_rede: bool,
         /// A próxima leitura falha derrubando a conexão.
         derrubar: bool,
         /// A busca no servidor devolve o que o `findCustomers` dá: só o `moid`.
@@ -1185,6 +1203,9 @@ mod testes {
         }
         fn buscar_serial_servidor(&mut self, serial: &str) -> Result<Vec<Achado>, Erro> {
             self.registrar(format!("servidor {serial}"))?;
+            if self.roteiro.lock().unwrap().vazio {
+                return Ok(Vec::new());
+            }
             if !self.roteiro.lock().unwrap().so_moid {
                 return Ok(vec![achado()]);
             }
@@ -1261,10 +1282,10 @@ mod testes {
     }
 
     /// Pasta temporária própria de cada teste, apagada no fim.
-    struct Pasta(PathBuf);
+    pub(crate) struct Pasta(PathBuf);
 
     impl Pasta {
-        fn nova(nome: &str) -> Self {
+        pub(crate) fn nova(nome: &str) -> Self {
             let p = std::env::temp_dir().join(format!("gpon-ams-{nome}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&p);
             Pasta(p)
@@ -1277,10 +1298,10 @@ mod testes {
         }
     }
 
-    type Compartilhado = Arc<Mutex<Roteiro>>;
+    pub(crate) type Compartilhado = Arc<Mutex<Roteiro>>;
 
     /// App com cofre em memória (já com `senhas`) e o AMS de mentira.
-    fn app(pasta: &Pasta, senhas: &[(&str, &str)]) -> (Aplicacao, Compartilhado) {
+    pub(crate) fn app(pasta: &Pasta, senhas: &[(&str, &str)]) -> (Aplicacao, Compartilhado) {
         let roteiro: Compartilhado = Arc::default();
         let cofre = CofreEmMemoria::novo();
         for (referencia, senha) in senhas {
@@ -1310,7 +1331,7 @@ mod testes {
         (app, roteiro)
     }
 
-    fn entrada(id: &str, host: &str) -> FonteAmsEntrada {
+    pub(crate) fn entrada(id: &str, host: &str) -> FonteAmsEntrada {
         FonteAmsEntrada {
             id: id.into(),
             rotulo: "AMS lab".into(),
@@ -1336,7 +1357,7 @@ mod testes {
         segredo.expor().to_string()
     }
 
-    fn chamadas(r: &Compartilhado) -> Vec<String> {
+    pub(crate) fn chamadas(r: &Compartilhado) -> Vec<String> {
         r.lock().unwrap().chamadas.clone()
     }
 
@@ -1552,6 +1573,17 @@ mod testes {
     }
 
     #[test]
+    fn posicao_pelo_moid_so_com_slot_porta_e_ont() {
+        let moid = "/elementNr=149/rackNr=1/subrackNr=1/slotNr=6/portNr=1/ontNr=122";
+        assert_eq!(
+            caminho_do_moid(moid).as_deref(),
+            Some("LT4 · PON 1 · ONT 122 (pelo moid)")
+        );
+        assert_eq!(caminho_do_moid("/elementNr=149/ontNr=1"), None);
+        assert_eq!(caminho_do_moid("/slotNr=2/portNr=1/ontNr=1"), None);
+    }
+
+    #[test]
     fn busca_no_servidor_mostra_o_nome_da_olt_pelo_element_nr() {
         let pasta = Pasta::nova("olt-do-agente");
         let (app, r) = app(&pasta, &[]);
@@ -1610,12 +1642,12 @@ mod testes {
     }
 
     /// Fonte já cadastrada (senha no cofre), sem sessão e sem motivo.
-    fn sem_sessao(app: &Aplicacao, id: &str) {
+    pub(crate) fn sem_sessao(app: &Aplicacao, id: &str) {
         let cfg = entrada(id, "ams.lab").config().unwrap();
         escrever(&app.ams.fontes).push(Arc::new(FonteAms::nova(cfg, Conexao::default())));
     }
 
-    const SENHA_A: [(&str, &str); 1] = [("cofre://nokia-ams/a/senha", "s")];
+    pub(crate) const SENHA_A: [(&str, &str); 1] = [("cofre://nokia-ams/a/senha", "s")];
 
     #[test]
     fn sem_sessao_com_senha_no_cofre_abre_sozinho() {

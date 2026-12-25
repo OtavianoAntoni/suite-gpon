@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * Inventário do servidor AMS (Nokia 5520) escolhido no topo. A **árvore** (Rack > Subrack > Slot >
-	 * PON > ONU) mora em `+page.svelte`; aqui fica a tela da PON escolhida e a busca de ONT.
+	 * PON > ONU) mora em `+page.svelte`; aqui fica a tela da PON escolhida e a ficha da ONT. A busca
+	 * é a da barra do topo (o único campo de busca do app).
 	 * Servidor, OLTs e lista de ONUs vêm de `#lib/ams.svelte` (fonte única). Nenhuma regra mora aqui:
 	 * limites são do núcleo (`gpon-app::ams`).
 	 */
@@ -19,16 +20,7 @@
 		servidorAtivo
 	} from '#lib/ams.svelte';
 	import { caminhoPonAms, type OnuAms } from '#lib/ams-arvore';
-	import {
-		ponte,
-		ponteAms,
-		type BuscaAms,
-		type CriterioAms,
-		type FonteAms,
-		type OltAms,
-		type OntAms,
-		type OntDaOltAms
-	} from '#lib/ipc';
+	import { ponte, ponteAms, type FonteAms, type OltAms, type OntAms, type OntDaOltAms } from '#lib/ipc';
 
 	let {
 		origem,
@@ -60,13 +52,7 @@
 		aoRemover(id);
 	}
 
-	let criterio = $state<CriterioAms>('serial');
-	let termo = $state('');
-	let buscando = $state(false);
-	let busca = $state<BuscaAms | null>(null);
-	let erroBusca = $state<string | null>(null);
-
-	/** ONT aberta na busca (o detalhe é o mesmo por `moid` nos dois caminhos). */
+	/** ONT aberta, da árvore ou da busca do topo (o detalhe é o mesmo, por `moid`). */
 	let ont = $state<OntAms | null>(null);
 	let detalhe = $state<OntAms | null>(null);
 	let lendoDetalhe = $state(false);
@@ -113,20 +99,13 @@
 
 	const texto = (e: unknown) => String(e).replace(/^Error:\s*/, '');
 
-	function limparBusca() {
-		pedido++;
-		busca = null;
-		erroBusca = null;
-		buscando = false;
-		limparDetalhe();
-	}
-
-	// Servidor ou OLT trocados (aqui, na árvore ou no topo): o resultado anterior não vale mais.
+	// Servidor ou OLT trocados (aqui, na árvore ou no topo): o detalhe anterior não vale mais.
 	$effect(() => {
 		void ams.sel;
 		void ams.olt;
 		untrack(() => {
-			limparBusca();
+			pedido++;
+			limparDetalhe();
 			descartarOnusDeOutraOlt();
 		});
 	});
@@ -170,41 +149,6 @@
 	const caminhoDe = (o: OntDaOltAms) =>
 		o.lt === null || o.pon === null ? 'ONU sem posição' : `LT${o.lt} · PON ${o.pon} · ONT ${o.ont ?? '?'}`;
 
-	/** Onde a ONT está: nome da OLT (resolvido ou vindo do AMS), senão o `elementNr` do moid. */
-	function ondeEsta(o: OntAms): string {
-		if (o.olt) return o.olt;
-		if (o.nome_amigavel) return o.nome_amigavel.split(':')[0];
-		const el = o.outros.find(([n]) => n === 'elementNr')?.[1];
-		if (el) return `NE interno ${el} (nome a mapear)`;
-		return o.ne_id ? `NE ${o.ne_id}` : '—';
-	}
-
-	async function procurar() {
-		const fonte = ams.sel;
-		const olt = ams.olt;
-		if (!fonte) {
-			erroBusca = 'escolha um servidor AMS';
-			return;
-		}
-		if (criterio === 'alias' && !olt) {
-			erroBusca = 'busca por alias exige escolher a OLT: no AMS o trecho só foi medido com filtro de NE';
-			return;
-		}
-		limparBusca();
-		buscando = true;
-		const meu = pedido;
-		try {
-			// Serial sem OLT: busca no servidor inteiro (findCustomers sem neIds, medido 23/12).
-			const r = await ponteAms.buscarOnt(fonte, olt?.ne_id ?? null, criterio, termo);
-			if (meu === pedido) busca = r;
-		} catch (e) {
-			if (meu === pedido) erroBusca = texto(e);
-		} finally {
-			if (meu === pedido) buscando = false;
-			await atualizarEstado();
-		}
-	}
-
 	async function abrirOnt(o: OntAms, daArvore = false) {
 		ont = o;
 		ontDaArvore = daArvore;
@@ -226,6 +170,15 @@
 			await atualizarEstado();
 		}
 	}
+
+	// Resultado da busca do topo fora da lista da árvore. Declarado depois dos efeitos acima: vale
+	// sobre a limpeza que a troca de OLT faz.
+	$effect(() => {
+		const o = ams.achada;
+		untrack(() => {
+			if (o) abrirOnt(o);
+		});
+	});
 
 	/** O que `OntAmsDto` manda além do tipo comum da ponte. */
 	type FichaAms = OntAms & {
@@ -380,6 +333,14 @@
 			{/if}
 		</div>
 
+		{#if ams.achada && !ontDaArvore && ont}
+			<div class="bloco" data-resultado="ONT achada pela busca">
+				{@render origem('A')}
+				<span class="meta">aberta pela busca do topo</span>
+				{@render painelDetalhe()}
+			</div>
+		{/if}
+
 		{#if !ams.olt}
 			<div class="bloco" data-resultado="OLT não escolhida">
 				{@render origem('A')}
@@ -475,7 +436,7 @@
 				{:else if ponAberta?.estado === 'nao_carregada'}
 					<p class="falha">
 						PON não carregada: a lista não permite dizer se há ONU nela. Para uma ONU específica, use
-						a busca por serial.
+						a busca por SN da barra do topo.
 					</p>
 				{:else if ponAberta}
 					{@render tabela(linhas)}
@@ -485,74 +446,6 @@
 			{#if ontDaArvore}{@render painelDetalhe()}{/if}
 		{/if}
 
-		<div class="bloco consulta">
-			<strong
-				>buscar ONT {criterio === 'serial' && !ams.olt
-					? 'em todo o servidor'
-					: ams.olt
-						? `em ${ams.olt.nome}`
-						: ''}</strong
-			>
-			<form class="linha" onsubmit={(e) => (e.preventDefault(), procurar())}>
-				<select bind:value={criterio} aria-label="critério da busca no AMS">
-					<option value="serial">Serial</option>
-					<option value="alias">Alias/descrição</option>
-				</select>
-				<input
-					bind:value={termo}
-					disabled={!ams.sel || (criterio === 'alias' && !ams.olt)}
-					class="mono"
-					aria-label="valor da busca no AMS"
-					autocomplete="off"
-					placeholder={criterio === 'alias' && !ams.olt
-						? 'alias exige escolher a OLT'
-						: criterio === 'serial'
-							? 'ex.: ALCL e 8 hexadecimais (todo o servidor)'
-							: 'trecho do alias (mín. 3)'}
-				/>
-				<button
-					type="submit"
-					disabled={!ams.sel || (criterio === 'alias' && !ams.olt) || !termo.trim() || buscando}
-				>
-					{buscando ? 'buscando…' : 'buscar'}
-				</button>
-			</form>
-
-			{#if erroBusca}<p class="falha" role="alert">{erroBusca}</p>{/if}
-			{#if busca}
-				<p class="meta">
-					origem {busca.origem} · {busca.olt ?? 'todo o servidor'} · {busca.criterio} “{busca.valor}” ·
-					{busca.itens.length} resultado(s){busca.no_teto ? ' (no teto: pode haver mais)' : ''}
-				</p>
-				{#if busca.itens.length}
-					<table>
-						<thead>
-							<tr>
-								{#if !busca.olt}<th>OLT</th>{/if}
-								<th>caminho</th><th>serial</th><th>alias</th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each busca.itens as o, i (i)}
-								<tr class:sel={ont === o} onclick={() => abrirOnt(o)}>
-									<!-- o clique (ou Enter) no botão sobe para a linha: uma consulta só -->
-									{#if !busca.olt}
-										<td>{ondeEsta(o)}</td>
-									{/if}
-									<td>
-										<button class="link">{o.caminho ?? o.nome_amigavel ?? 'sem caminho'}</button>
-									</td>
-									<td class="mono">{o.serial ?? '—'}</td>
-									<td>{o.alias1 ?? o.alias2 ?? '—'}</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				{/if}
-			{/if}
-
-			{#if ont && !ontDaArvore}{@render painelDetalhe()}{/if}
-		</div>
 	</section>
 {/if}
 
@@ -599,17 +492,9 @@
 		color: #b91c1c;
 		border-color: #b91c1c;
 	}
-	input,
-	select,
 	button {
 		font: inherit;
 		color: var(--cor-texto);
-	}
-	input,
-	select {
-		border: 1px solid var(--cor-borda);
-		background: var(--cor-superficie);
-		padding: 0.3rem;
 	}
 	button {
 		border: 1px solid var(--cor-borda);
@@ -658,10 +543,6 @@
 		align-items: center;
 		gap: 8px;
 		margin-top: 6px;
-	}
-	.linha input {
-		flex: 1;
-		min-width: 0;
 	}
 	table {
 		width: 100%;

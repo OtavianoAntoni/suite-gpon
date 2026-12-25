@@ -174,24 +174,35 @@ export type PaginaOnus = {
 	modulo: string;
 };
 
-export type Busca = {
+/** `AMS` = servidor; `NE` = fonte direta. */
+export type LocalBusca = { canal: 'AMS' | 'NE'; id: string; rotulo: string; host: string };
+
+/** Uma linha da tabela da barra do topo: `ont` no resultado AMS, `onu` no do NE. */
+export type ResultadoBusca = {
+	local: LocalBusca;
+	olt: string;
+	sn: string | null;
+	alias: string | null;
+	posicao: string | null;
+	/** `null` no AMS: ele não dá estado operacional. */
+	estado: string | null;
+	ont: OntAms | null;
+	onu: Onu | null;
+};
+
+export type BuscaGeral = {
 	criterio: string;
 	valor: string;
-	itens: Onu[];
-	aviso: string | null;
 	modulo: string;
-};
-
-export type FonteBusca = { id: string; rotulo: string; host: string };
-
-/** Busca por SN em todas as fontes. `itens` vazio = nenhuma consultada devolveu a ONU. */
-export type BuscaTodas = Busca & {
-	achada_em: FonteBusca | null;
-	consultadas: FonteBusca[];
+	itens: ResultadoBusca[];
+	aviso: string | null;
+	consultadas: LocalBusca[];
 	/** Sem sessão, recusa ou erro: não é "não achou". */
-	nao_consultadas: { fonte: FonteBusca; motivo: string }[];
+	nao_consultadas: { local: LocalBusca; motivo: string }[];
 };
 
+/** O que o operador tem escolhido na tela: servidor NM, OLT dele e fonte direta. */
+export type ContextoBusca = { servidor: string | null; ne: number | null; fonte: string | null };
 export type Queda = {
 	/** Id da ONU: é o que a tela usa para abrir o cliente ao clicar em SN/ALIAS. */
 	id: string;
@@ -376,9 +387,8 @@ export type Ponte = {
 	detalheOnu(fonte: string, onu: string): Promise<Onu>;
 	pons(fonte: string, olt: string): Promise<Pon[]>;
 	onus(fonte: string, olt: string, pon?: { rack: number; subrack: number; slot: number; porta: number }, ordem?: string): Promise<PaginaOnus>;
-	buscar(fonte: string, criterio: string, valor: string): Promise<Busca>;
+	buscarGeral(criterio: string, valor: string, contexto: ContextoBusca): Promise<BuscaGeral>;
 	/** Só SN: o núcleo consulta as fontes em sequência até achar. */
-	buscarEmTodas(criterio: string, valor: string): Promise<BuscaTodas>;
 	massiva(fonte: string, olt: string, pon: { rack: number; subrack: number; slot: number; porta: number }, janelaMin: number): Promise<Massiva>;
 	alarmes(fonte: string, filtro?: string): Promise<Alarme[]>;
 	previaEscrita(pedido: PedidoEscrita): Promise<Previa>;
@@ -430,8 +440,8 @@ export const ponte: Ponte = {
 			filtro: null,
 			ordem
 		}),
-	buscar: (fonte, criterio, valor) => real<Busca>('buscar_onu', { fonte, criterio, valor }),
-	buscarEmTodas: (criterio, valor) => real<BuscaTodas>('buscar_onu_em_todas', { criterio, valor }),
+	buscarGeral: (criterio, valor, contexto) =>
+		real<BuscaGeral>('buscar_geral', { criterio, valor, ...contexto }),
 	massiva: (fonte, olt, pon, janelaMin) =>
 		real<Massiva>('massiva', {
 			fonte,
@@ -518,20 +528,6 @@ export type OntAms = {
 	outros: [string, string][];
 };
 
-export type CriterioAms = 'serial' | 'alias';
-
-export type BuscaAms = {
-	origem: 'AMS';
-	/** `null` = busca no servidor inteiro (serial exato, sem OLT escolhida). */
-	ne_id: number | null;
-	olt: string | null;
-	criterio: CriterioAms;
-	valor: string;
-	itens: OntAms[];
-	/** Bateu no teto de resultados: pode haver mais. */
-	no_teto: boolean;
-};
-
 export type OntDaOltAms = {
 	moid: string | null;
 	nome_amigavel: string | null;
@@ -575,8 +571,6 @@ export const ponteAms = {
 	adicionar: (entrada: FonteAmsEntrada) => real<FonteAms>('adicionar_fonte_ams', { entrada }),
 	reconectar: (id: string) => real<FonteAms>('reconectar_fonte_ams', { id }),
 	olts: (fonte: string) => real<OltAms[]>('listar_olts_ams', { fonte }),
-	buscarOnt: (fonte: string, ne: number | null, criterio: CriterioAms, valor: string) =>
-		real<BuscaAms>('buscar_ont_ams', { fonte, ne, criterio, valor }),
 	detalheOnt: (fonte: string, moid: string) => real<OntAms>('detalhar_ont_ams', { fonte, moid })
 };
 

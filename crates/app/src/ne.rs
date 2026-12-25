@@ -825,6 +825,18 @@ pub fn busca_em_todas_de(
     criterio: &str,
     valor: &str,
 ) -> Result<BuscaTodasDto, String> {
+    let so_ao_vivo = app.nes().iter().any(|ne| ne.ao_vivo);
+    busca_nas_fontes(app, criterio, valor, so_ao_vivo)
+}
+
+/// [usca_em_todas_de] com a escolha de quem entra feita por quem chama: a barra do topo tira os
+/// laboratórios também quando há só o servidor AMS cadastrado.
+pub(crate) fn busca_nas_fontes(
+    app: &Aplicacao,
+    criterio: &str,
+    valor: &str,
+    so_ao_vivo: bool,
+) -> Result<BuscaTodasDto, String> {
     if criterio != "sn" {
         return Err(format!(
             "a busca em todas as OLTs é só por SN; para buscar por {criterio}, escolha a OLT na árvore"
@@ -845,7 +857,7 @@ pub fn busca_em_todas_de(
         nao_consultadas: Vec::new(),
     };
     let mut alvos = app.nes();
-    if alvos.iter().any(|ne| ne.ao_vivo) {
+    if so_ao_vivo {
         alvos.retain(|ne| ne.ao_vivo);
     }
     for ne in alvos {
@@ -1570,7 +1582,7 @@ pub fn cofre_gravar_de(app: &Aplicacao, referencia: &str, segredo: &str) -> Resu
 }
 
 #[cfg(test)]
-mod testes {
+pub(crate) mod testes {
     use super::*;
     use gpon_cofre::CofreEmMemoria;
     use gpon_domain::ops::Module;
@@ -1951,11 +1963,11 @@ mod testes {
 
     // ---------- busca por SN em todas as OLTs ----------
 
-    const SN_BUSCADO: &str = "ALCL:0000AAAA";
-    const CMD_INDICE: &str = "show equipment ont index sn:ALCL:0000AAAA";
-    const CMD_PON: &str = "show equipment ont status pon 1/1/1/1 xml";
+    pub(crate) const SN_BUSCADO: &str = "ALCL:0000AAAA";
+    pub(crate) const CMD_INDICE: &str = "show equipment ont index sn:ALCL:0000AAAA";
+    pub(crate) const CMD_PON: &str = "show equipment ont status pon 1/1/1/1 xml";
 
-    type Pedidos = Arc<std::sync::Mutex<Vec<String>>>;
+    pub(crate) type Pedidos = Arc<std::sync::Mutex<Vec<String>>>;
 
     /// Aplicação só com as fontes ao vivo dadas (sem as fixtures embutidas).
     fn so_com(fontes: Vec<Arc<Ne>>) -> Aplicacao {
@@ -1965,7 +1977,7 @@ mod testes {
     }
 
     /// Fonte do adaptador A sobre o replay; `tem` decide o que o índice do serial devolve.
-    fn fonte_a(id: &str, tem: bool) -> (Arc<Ne>, Pedidos) {
+    pub(crate) fn fonte_a(id: &str, tem: bool) -> (Arc<Ne>, Pedidos) {
         use gpon_nokia_cli::adaptador::AdaptadorA;
         use gpon_nokia_cli::replay::{ReplaySessao, FIXTURES_7360};
         use gpon_nokia_cli::transport::{CliConfig, CliTransport};
@@ -1988,7 +2000,7 @@ mod testes {
         (Arc::new(ne), pedidos)
     }
 
-    fn fonte_sem_sessao(id: &str) -> Arc<Ne> {
+    pub(crate) fn fonte_sem_sessao(id: &str) -> Arc<Ne> {
         let mut ne = Arc::into_inner(ne_ao_vivo()).expect("único dono");
         ne.fonte = SourceId::novo(id);
         ne.rotulo = format!("OLT {id}");
@@ -2001,7 +2013,7 @@ mod testes {
         fontes.iter().map(|f| f.id.as_str()).collect()
     }
 
-    fn enviados(p: &Pedidos) -> Vec<String> {
+    pub(crate) fn enviados(p: &Pedidos) -> Vec<String> {
         p.lock().unwrap().clone()
     }
 

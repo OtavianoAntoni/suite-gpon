@@ -7,8 +7,7 @@
 import type {
 	Alarme,
 	AuditoriaItem,
-	Busca,
-	BuscaTodas,
+	BuscaGeral,
 	Cluster,
 	ConectividadeDto,
 	ConfigFonteAoVivo,
@@ -188,40 +187,33 @@ export const ponteDemo: Ponte = {
 			modulo: 'A'
 		};
 	},
-	async buscar(_fonte, criterio, valor): Promise<Busca> {
+	async buscarGeral(criterio, valor): Promise<BuscaGeral> {
 		if (criterio === 'vlan') {
 			throw new Error('indisponível nesta fase: busca por VLAN do cliente (depende do serviço da ONU — Fase 2)');
 		}
 		const alvo = valor.trim().toLowerCase();
-		const itens = ONUS.filter((o) =>
+		const achadas = ONUS.filter((o) =>
 			criterio === 'alias'
 				? o.nome.toLowerCase().includes(alvo)
 				: o.sn.toLowerCase() === alvo
 		);
-		if (!itens.length) throw new Error(`não encontrado: ONU com ${criterio.toUpperCase()}`);
+		const local = { canal: 'NE' as const, id: FONTE.id, rotulo: FONTE.rotulo, host: FONTE.host };
 		return {
 			criterio,
 			valor,
-			itens,
-			aviso: itens.length > 1 ? `ALIAS não é único: ${itens.length} ONUs atendem a este texto` : null,
-			modulo: 'A'
-		};
-	},
-	async buscarEmTodas(criterio, valor): Promise<BuscaTodas> {
-		if (criterio !== 'sn') {
-			throw new Error(`a busca em todas as OLTs é só por SN; para buscar por ${criterio}, escolha a OLT na árvore`);
-		}
-		const alvo = valor.trim().toLowerCase();
-		const itens = ONUS.filter((o) => o.sn.toLowerCase() === alvo);
-		const fonte = { id: FONTE.id, rotulo: FONTE.rotulo, host: FONTE.host };
-		return {
-			criterio,
-			valor,
-			itens,
-			aviso: itens.length ? null : `SN não encontrado na única OLT consultada (${FONTE.rotulo})`,
 			modulo: 'A',
-			achada_em: itens.length ? fonte : null,
-			consultadas: [fonte],
+			itens: achadas.map((o) => ({
+				local,
+				olt: FONTE.rotulo,
+				sn: o.sn,
+				alias: o.nome,
+				posicao: `${o.rack}/${o.subrack}/${o.slot}/${o.porta}`,
+				estado: o.estado,
+				ont: null,
+				onu: o
+			})),
+			aviso: achadas.length ? null : `não encontrado em: NE · ${FONTE.rotulo}`,
+			consultadas: [local],
 			nao_consultadas: []
 		};
 	},

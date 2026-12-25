@@ -748,3 +748,41 @@ fixtures, só a ao vivo aparece em `consultadas`/`nao_consultadas`, mesmo para u
 - Não há cancelar nem progresso por OLT: com muitas OLTs ou NE mudo a resposta demora.
 - O formato do NE para serial **inexistente** (`index count : 0`) é o que o parser aceita; não há
   transcrição medida desse caso. Se o NE responder de outro jeito, a OLT sai como não consultada.
+
+---
+
+## 2026-12-25 (3) — a barra do topo é o único campo de busca e consulta o AMS
+
+O dono buscou um SN na barra do topo (`0 resultado(s)`) e achou o mesmo SN no campo de dentro do
+painel do servidor AMS: a barra não consultava o AMS. Decisão dele (25/12): **um só campo de busca**,
+o do topo, consultando o servidor AMS e as fontes NE.
+
+### O que mudou
+
+| Onde | Como ficou |
+|---|---|
+| `crates/app/src/busca.rs` (novo) | `busca_geral_de`: SN no **servidor AMS** escolhido (`ne_id = None`); achou, **nenhum comando em NE**; senão, as fontes NE em sequência (`busca_nas_fontes`). Contabilidade única de consultadas / não consultadas |
+| AMS sem sessão | não consultado, com o motivo do app; vale a regra de 24/12 (**uma** tentativa de login por gesto, nunca com senha recusada) |
+| AMS não escolhido | aparece como não consultado (“não escolhido no seletor servidor NM”) |
+| laboratório | com AMS cadastrado **ou** OLT ao vivo, as fixtures ficam de fora |
+| SN só com 8 hex | ganha `ALCL` também no AMS (regra que o NE já tinha) |
+| posição | o `findCustomers` não manda `friendlyName`: vem do `moid` (`slotNr − 2` = LT), marcada “(pelo moid)”; medido só num chassi |
+| tela | tabela única na barra do topo (OLT de origem, SN, alias, caminho/posição, estado). Resultado AMS abre no painel do servidor (carrega a OLT e marca a ONT; fora da lista, detalhe pelo `moid`); resultado NE abre a ONU como antes |
+| `PainelAms.svelte` | **saiu** o bloco “buscar ONT em todo o servidor” |
+| `src-tauri` | um comando, `buscar_geral`; saíram `buscar_onu`, `buscar_onu_em_todas` e `buscar_ont_ams` (o núcleo segue com `buscar_ont_ams`) |
+
+### ALIAS
+
+Vem do AMS e **exige a OLT escolhida na árvore** (`neIds=[n]`, caminho medido em 24/12). A barra diz
+isso no próprio campo. **Não** foi implementada a volta pelas OLTs do servidor: seriam 57 NEs × 2
+consultas (alias 1 e alias 2) = até 114 consultas num servidor de produção, o `LIKE` com trecho que
+casa nunca teve o custo medido e a R1 proíbe varrer várias OLTs sem autorização. Nenhuma consulta ao
+AMS foi feita nesta rodada. Sem servidor NM escolhido, alias continua na fonte de laboratório.
+VLAN segue indisponível.
+
+### Aberto
+
+- **Não visto na tela nem provado no AMS/NE real** (só testes com AMS de mentira e replay).
+- ALIAS no servidor inteiro: depende de o dono autorizar a medição (uma OLT primeiro, com o tempo
+  anotado) ou de achar consulta sem `neIds` documentada.
+- Não há cancelar nem progresso durante a busca.

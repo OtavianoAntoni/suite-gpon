@@ -155,8 +155,7 @@ pub fn run() {
             comandos::detalhe_olt,
             comandos::detalhe_onu,
             comandos::listar_onus,
-            comandos::buscar_onu,
-            comandos::buscar_onu_em_todas,
+            comandos::buscar_geral,
             comandos::massiva,
             comandos::listar_alarmes,
             comandos::testar_conexao,
@@ -182,7 +181,6 @@ pub fn run() {
             comandos::adicionar_fonte_ams,
             comandos::reconectar_fonte_ams,
             comandos::listar_olts_ams,
-            comandos::buscar_ont_ams,
             comandos::listar_onts_ams,
             comandos::detalhar_ont_ams
         ])

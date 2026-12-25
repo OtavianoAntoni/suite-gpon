@@ -19,8 +19,8 @@
 		serve,
 		type Alarme,
 		type AuditoriaItem,
-		type Busca,
-		type BuscaTodas,
+		type BuscaGeral,
+		type ResultadoBusca,
 		type ConectividadeDto,
 		type Confirmacao,
 		type Fonte,
@@ -61,6 +61,8 @@
 	import {
 		ams,
 		atualizarServidores,
+		abrirOntDaBusca,
+		atualizarEstado,
 		escolherOlt,
 		oltsFiltradas,
 		onus as onusAms,
@@ -197,22 +199,31 @@
 
 	let criterio = $state<'sn' | 'alias' | 'vlan'>('sn');
 	let termo = $state('');
-	/** A busca por SN em todas as OLTs traz também onde achou e o que não deu para consultar. */
-	let busca = $state<(Busca & Partial<BuscaTodas>) | null>(null);
+	/** Resultado da barra do topo, o único campo de busca do app: a regra é do núcleo. */
+	let busca = $state<BuscaGeral | null>(null);
 	let erroBusca = $state<string | null>(null);
 	let buscando = $state(false);
-	/** No NE ao vivo só a busca por SN tem comando medido. */
-	let buscaIndisponivel = $derived(aoVivo && criterio !== 'sn');
+	/** ALIAS vem do AMS e exige OLT; sem servidor NM, a fonte de laboratório responde. */
+	let buscaIndisponivel = $derived(
+		criterio === 'alias'
+			? ams.sel
+				? !ams.olt
+				: aoVivo
+			: criterio === 'vlan' && (!!ams.sel || aoVivo)
+	);
 	let dicaBusca = $derived(
 		criterio === 'sn'
-			? 'SN em todas as OLTs (ex.: ALCL:0000AAAA)'
-			: !aoVivo
-				? 'Find by…'
-				: criterio === 'alias'
-					? 'alias/descrição vem do AMS'
-					: 'VLAN indisponível no NE ao vivo'
+			? 'SN no AMS e em todas as OLTs (ex.: ALCL:0000AAAA)'
+			: criterio === 'vlan'
+				? buscaIndisponivel
+					? 'VLAN indisponível'
+					: 'Find by…'
+				: ams.sel && ams.olt
+					? `alias em ${ams.olt.nome} (AMS, mín. 3)`
+					: buscaIndisponivel
+						? 'ALIAS vem do AMS: escolha a OLT na árvore'
+						: 'Find by…'
 	);
-
 	let alarmes = $state<Alarme[]>([]);
 	/** Módulo da fonte que devolveu os alarmes em tela (a fonte selecionada pode mudar depois). */
 	let alarmesModulo = $state<string | undefined>(undefined);
@@ -841,39 +852,47 @@
 		busca = null;
 		buscando = true;
 		try {
-			// SN não pede OLT: o núcleo percorre todas. Alias/VLAN continuam na fonte escolhida.
-			busca =
-				criterio === 'sn' || !fonteSel
-					? await ponte.buscarEmTodas(criterio, termo)
-					: await ponte.buscar(fonteSel.id, criterio, termo);
-			const onde = busca.achada_em ? ` em ${busca.achada_em.rotulo}` : '';
-			const fora = busca.nao_consultadas?.length;
+			const r = await ponte.buscarGeral(criterio, termo, {
+				servidor: ams.sel,
+				ne: ams.olt?.ne_id ?? null,
+				fonte: fonteSel?.id ?? null
+			});
+			busca = r;
+			const onde = r.itens.length ? ` em ${r.itens[0].local.canal} · ${r.itens[0].olt}` : '';
+			const fora = r.nao_consultadas.length;
 			registrar(
-				`busca por ${criterio}: ${busca.itens.length} resultado(s)${onde}${fora ? `; ${fora} fonte(s) não consultada(s)` : ''}`
+				`busca por ${r.criterio}: ${r.itens.length} resultado(s)${onde}${fora ? `; ${fora} não consultada(s)` : ''}`
 			);
 		} catch (e) {
-			erroBusca = String(e).replace(/^Error:\s*/, '');
+			erroBusca = motivoDaBusca(e);
 			registrar(`busca por ${criterio}: ${erroBusca}`, 'erro');
 		} finally {
 			buscando = false;
+			if (ams.sel) await atualizarEstado();
 		}
 	}
 
-	/** Abre a ONU do resultado com a fonte onde ela foi achada selecionada. */
-	function abrirResultado(u: Onu) {
+	const motivoDaBusca = (e: unknown) => String(e).replace(/^Error:\s*/, '');
+
+	/** Abre o resultado onde ele foi achado: no painel do AMS ou na fonte NE. */
+	function abrirResultado(r: ResultadoBusca) {
 		const achado = busca;
-		const onde = achado?.achada_em;
-		if (onde) {
-			const f = fontes.find((x) => x.id === onde.id);
-			// Sem a fonte certa não se abre: a ficha seria lida de outra OLT.
-			if (!f) return registrar(`fonte ${onde.rotulo} não está mais na árvore`, 'erro');
-			area = 'inventario';
-			void abrirFonte(f); // seleciona já (o que limpa a busca) e depois lê as OLTs da árvore
-			busca = achado;
+		if (r.ont) {
+			if (r.local.id !== ams.sel) return registrar('o servidor NM mudou desde a busca: busque de novo', 'erro');
+			mostrarServidor();
+			if (r.ont.ne_id !== null) oltAmsAberta = r.ont.ne_id;
+			void abrirOntDaBusca(r.ont);
+			return;
 		}
-		verOnu(u);
+		if (!r.onu) return;
+		const f = fontes.find((x) => x.id === r.local.id);
+		// Sem a fonte certa não se abre: a ficha seria lida de outra OLT.
+		if (!f) return registrar(`fonte ${r.local.rotulo} não está mais na árvore`, 'erro');
+		area = 'inventario';
+		void abrirFonte(f); // seleciona já (o que limpa a busca) e depois lê as OLTs da árvore
+		busca = achado;
+		verOnu(r.onu);
 	}
-
 	async function carregarAlarmes() {
 		area = 'alarmes';
 		if (!ponte || !fonteSel || alarmes.length) return;
@@ -1238,9 +1257,7 @@
 			<button
 				type="submit"
 				disabled={!termo.trim() || buscaIndisponivel || buscando}
-				title={buscaIndisponivel
-					? 'no NE ao vivo só a busca por SN tem comando medido; alias/descrição vem do AMS'
-					: undefined}>buscar</button
+				title={buscaIndisponivel ? dicaBusca : undefined}>buscar</button
 			>
 		</form>
 
@@ -1759,31 +1776,31 @@
 							<table class="tabela">
 								<thead>
 									<tr>
-										{#if busca.achada_em}<th>OLT / fonte</th>{/if}
-										<th>SN</th><th>nome</th><th>ONU</th><th>estado</th><th>último registro</th>
+										<th>OLT de origem</th><th>SN</th><th>alias</th><th>caminho / posição</th><th>estado</th>
 									</tr>
 								</thead>
 								<tbody>
-									{#each busca.itens as u (u.id)}
-										<tr class="clicavel" onclick={() => abrirResultado(u)}>
-											{#if busca.achada_em}
-												<td title={busca.achada_em.id}>{busca.achada_em.rotulo} · {busca.achada_em.host}</td>
-											{/if}
-											<td class="mono">{u.sn}</td>
-											<td>{u.nome}</td>
-											<td>{caminhoPon(u.rack, u.subrack, u.slot, u.porta)}</td>
-											<td>{u.estado}</td>
-											<td>{horaCurta(u.ultima_queda)}</td>
+									{#each busca.itens as r, i (i)}
+										<tr class="clicavel" onclick={() => abrirResultado(r)}>
+											<!-- o clique (ou Enter) no botão sobe para a linha -->
+											<td title={r.local.id}>
+												<button class="link">{r.local.canal} · {r.olt}</button>
+												{#if r.local.canal === 'NE'}<span class="meta">{r.local.host}</span>{/if}
+											</td>
+											<td class="mono">{r.sn ?? '—'}</td>
+											<td>{r.alias ?? '—'}</td>
+											<td>{r.posicao ?? 'sem caminho'}</td>
+											<td>{r.estado ?? '—'}</td>
 										</tr>
 									{/each}
 								</tbody>
 							</table>
 						{/if}
-						{#if busca.nao_consultadas?.length}
+						{#if busca.nao_consultadas.length}
 							<p class="aviso-linha">não consultadas ({busca.nao_consultadas.length}):</p>
 							<ul>
-								{#each busca.nao_consultadas as n (n.fonte.id)}
-									<li>{n.fonte.rotulo} · {n.fonte.host} — {n.motivo}</li>
+								{#each busca.nao_consultadas as n (n.local.canal + n.local.id)}
+									<li>{n.local.canal} · {n.local.rotulo} · {n.local.host} — {n.motivo}</li>
 								{/each}
 							</ul>
 						{/if}
