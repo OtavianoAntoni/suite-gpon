@@ -131,27 +131,23 @@ fn por_sn(
     servidor: Option<&str>,
 ) -> Result<BuscaGeralDto, String> {
     let servidores = app.fontes_ams_de();
-    match servidor {
-        Some(id) => {
-            let local = local_ams(app, id);
-            match app.buscar_ont_ams(id, None, "serial", &serial_para_o_ams(&r.valor)) {
-                Ok(busca) => {
-                    r.consultadas.push(local.clone());
-                    if !busca.itens.is_empty() {
-                        juntar_ams(&mut r, local, busca);
-                        return Ok(r);
-                    }
+    // Sem escolha no seletor "servidor NM": percorre os servidores AMS cadastrados, um a um, e
+    // para no primeiro que devolver a ONT. O operador não precisa saber em qual servidor está.
+    let alvos: Vec<String> = match servidor {
+        Some(id) => vec![id.to_string()],
+        None => servidores.iter().map(|s| s.id.clone()).collect(),
+    };
+    for id in &alvos {
+        let local = local_ams(app, id);
+        match app.buscar_ont_ams(id, None, "serial", &serial_para_o_ams(&r.valor)) {
+            Ok(busca) => {
+                r.consultadas.push(local.clone());
+                if !busca.itens.is_empty() {
+                    juntar_ams(&mut r, local, busca);
+                    return Ok(r);
                 }
-                Err(motivo) => r.nao_consultadas.push(NaoConsultadoDto { local, motivo }),
             }
-        }
-        None => {
-            for s in &servidores {
-                r.nao_consultadas.push(NaoConsultadoDto {
-                    local: local_ams(app, &s.id),
-                    motivo: "não escolhido no seletor \"servidor NM\"".into(),
-                });
-            }
+            Err(motivo) => r.nao_consultadas.push(NaoConsultadoDto { local, motivo }),
         }
     }
 
@@ -449,13 +445,40 @@ mod testes {
             Some("SN não encontrado em: AMS · AMS lab (servidor inteiro)")
         );
 
-        // Sem servidor escolhido: o AMS aparece como não consultado e nada é pedido a ele.
+        // Sem servidor escolhido: o AMS cadastrado é consultado do mesmo jeito.
         r.lock().unwrap().chamadas.clear();
         let b = busca_geral_de(&app, "sn", SN_BUSCADO, ContextoBusca::default()).unwrap();
-        assert_eq!(fora(&b), [("AMS", "a")]);
-        assert!(b.nao_consultadas[0].motivo.contains("servidor NM"));
-        assert!(b.consultadas.is_empty() && chamadas(&r).is_empty());
-        assert!(b.aviso.unwrap().starts_with("nada pôde ser consultado"));
+        assert_eq!(locais(&b.consultadas), [("AMS", "a")]);
+        assert!(b.nao_consultadas.is_empty());
+        assert_eq!(chamadas(&r), ["servidor ALCL0000AAAA"]);
+        assert_eq!(
+            b.aviso.as_deref(),
+            Some("SN não encontrado em: AMS · AMS lab (servidor inteiro)")
+        );
+    }
+
+    #[test]
+    fn sn_sem_servidor_escolhido_percorre_os_ams_cadastrados_na_ordem() {
+        let pasta = Pasta::nova("geral-ams-todos");
+        let (app, r) = app(&pasta, &[]);
+        app.adicionar_fonte_ams(entrada("a", "ams-a.lab")).unwrap();
+        app.adicionar_fonte_ams(entrada("b", "ams-b.lab")).unwrap();
+        r.lock().unwrap().chamadas.clear();
+
+        // O primeiro cadastrado acha: o segundo nem é consultado.
+        let b = busca_geral_de(&app, "sn", SN_BUSCADO, ContextoBusca::default()).unwrap();
+        assert_eq!(locais(&b.consultadas), [("AMS", "a")]);
+        assert_eq!(chamadas(&r), ["servidor ALCL0000AAAA"]);
+
+        // Nenhum acha: os dois são consultados, na ordem do cadastro.
+        r.lock().unwrap().vazio = true;
+        r.lock().unwrap().chamadas.clear();
+        let b = busca_geral_de(&app, "sn", SN_BUSCADO, ContextoBusca::default()).unwrap();
+        assert_eq!(locais(&b.consultadas), [("AMS", "a"), ("AMS", "b")]);
+        assert_eq!(
+            chamadas(&r),
+            ["servidor ALCL0000AAAA", "servidor ALCL0000AAAA"]
+        );
     }
 
     #[test]

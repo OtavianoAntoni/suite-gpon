@@ -763,7 +763,7 @@ o do topo, consultando o servidor AMS e as fontes NE.
 |---|---|
 | `crates/app/src/busca.rs` (novo) | `busca_geral_de`: SN no **servidor AMS** escolhido (`ne_id = None`); achou, **nenhum comando em NE**; senão, as fontes NE em sequência (`busca_nas_fontes`). Contabilidade única de consultadas / não consultadas |
 | AMS sem sessão | não consultado, com o motivo do app; vale a regra de 24/12 (**uma** tentativa de login por gesto, nunca com senha recusada) |
-| AMS não escolhido | aparece como não consultado (“não escolhido no seletor servidor NM”) |
+| AMS não escolhido | percorre os servidores AMS cadastrados, na ordem, parando no primeiro que acha — ver 2026-12-25 (4) |
 | laboratório | com AMS cadastrado **ou** OLT ao vivo, as fixtures ficam de fora |
 | SN só com 8 hex | ganha `ALCL` também no AMS (regra que o NE já tinha) |
 | posição | o `findCustomers` não manda `friendlyName`: vem do `moid` (`slotNr − 2` = LT), marcada “(pelo moid)”; medido só num chassi |
@@ -786,3 +786,19 @@ VLAN segue indisponível.
 - ALIAS no servidor inteiro: depende de o dono autorizar a medição (uma OLT primeiro, com o tempo
   anotado) ou de achar consulta sem `neIds` documentada.
 - Não há cancelar nem progresso durante a busca.
+
+---
+
+## 2026-12-25 (4) — busca por SN sem servidor NM escolhido percorre todos os AMS cadastrados
+
+Visto na tela depois da (3): com o seletor "servidor NM" em branco (estado de quem abre o app), a
+busca por SN respondia **"não escolhido no seletor servidor NM"** e não consultava nada — nem o
+AMS cadastrado, nem as OLTs. O dono: o operador não deve precisar escolher onde procurar.
+
+| Onde | Como ficou |
+|---|---|
+| `crates/app/src/busca.rs` → `por_sn` | sem escolha no seletor, percorre os **servidores AMS cadastrados**, na ordem do cadastro, um `findCustomers` por servidor, **parando no primeiro que devolver a ONT**; servidor que não responde entra em `nao_consultadas` com o motivo e os seguintes seguem. Com servidor escolhido, nada mudou (só ele) |
+| testes | `sn_sem_servidor_escolhido_percorre_os_ams_cadastrados_na_ordem` (1º acha → 2º nem é consultado; nenhum acha → os dois, na ordem) e o caso do `sn_nao_achado_...` ajustado. `gpon-app` 85 → **86** |
+
+**Aberto:** segue valendo o da (3) — ALIAS exige OLT, nada visto com AMS/NE real nesta rodada, sem
+cancelar/progresso durante a busca.
