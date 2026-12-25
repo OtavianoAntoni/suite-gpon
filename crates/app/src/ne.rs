@@ -813,6 +813,11 @@ pub fn busca_de(
 /// `find_onu_by_sn` em **todas** as fontes, uma de cada vez e na ordem do cadastro, parando na
 /// primeira que devolver a ONU. O operador não precisa saber em qual OLT o cliente está.
 ///
+/// Regra de produto: **dado de laboratório não compete com OLT real** na busca do operador.
+/// Havendo ao menos uma fonte ao vivo cadastrada (mesmo sem sessão), só as ao vivo entram — a
+/// fixture não responde no lugar da OLT nem engorda a contagem de "OLTs consultadas". Sem nenhuma
+/// ao vivo (demo/lab), entram todas.
+///
 /// R1: cada fonte gasta só o que [`busca_de`] já gasta, e fonte sem sessão **não** abre login —
 /// nem a reconexão automática: a lista é lida com [`Aplicacao::nes`], que não toca na rede.
 pub fn busca_em_todas_de(
@@ -839,7 +844,11 @@ pub fn busca_em_todas_de(
         consultadas: Vec::new(),
         nao_consultadas: Vec::new(),
     };
-    for ne in app.nes() {
+    let mut alvos = app.nes();
+    if alvos.iter().any(|ne| ne.ao_vivo) {
+        alvos.retain(|ne| ne.ao_vivo);
+    }
+    for ne in alvos {
         let fonte = FonteBuscaDto {
             id: ne.fonte.as_str().to_string(),
             rotulo: ne.rotulo.clone(),
@@ -2064,6 +2073,45 @@ mod testes {
         }
         assert!(busca_em_todas_de(&app, "sn", "  ").is_err());
         assert!(enviados(&pa).is_empty());
+    }
+
+    #[test]
+    fn busca_geral_com_olt_ao_vivo_ignora_as_fixtures() {
+        // Um SN que a primeira fixture tem: sem a regra, ela responderia no lugar da OLT real.
+        let lab = app();
+        let fixture = fontes_de(&lab)[0].id.clone();
+        let olt = olts_de(&lab, &fixture).unwrap()[0].id.clone();
+        let sn = onus_da_pon(&lab, &fixture, &olt, None, None, OrdemOnu::Sn).unwrap().itens[0]
+            .sn
+            .clone();
+        let com_fixtures = |fonte: Arc<Ne>| {
+            let app = app();
+            app.nes.write().unwrap().push(fonte);
+            app
+        };
+
+        // OLT real sem sessão: a fixture não assume o lugar dela.
+        let r = busca_em_todas_de(&com_fixtures(fonte_sem_sessao("real")), "sn", &sn).unwrap();
+        assert!(r.achada_em.is_none() && r.itens.is_empty() && r.consultadas.is_empty());
+        let fora: Vec<&str> = r.nao_consultadas.iter().map(|n| n.fonte.id.as_str()).collect();
+        assert_eq!(fora, ["real"]);
+
+        // OLT real que não tem: a contagem é só dela.
+        let (real, pedidos) = fonte_a("real", false);
+        let r = busca_em_todas_de(&com_fixtures(real), "sn", SN_BUSCADO).unwrap();
+        assert!(r.achada_em.is_none() && r.nao_consultadas.is_empty());
+        assert_eq!(ids(&r.consultadas), ["real"]);
+        assert_eq!(
+            r.aviso.as_deref(),
+            Some("SN não encontrado na única OLT consultada (OLT real)")
+        );
+        assert_eq!(enviados(&pedidos), [CMD_INDICE]);
+
+        // OLT real que tem: achada nela, mesmo cadastrada depois das fixtures.
+        let (real, _) = fonte_a("real", true);
+        let r = busca_em_todas_de(&com_fixtures(real), "sn", SN_BUSCADO).unwrap();
+        assert_eq!(r.achada_em.expect("achada").id, "real");
+        assert_eq!(ids(&r.consultadas), ["real"]);
     }
 
     #[test]

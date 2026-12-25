@@ -727,6 +727,7 @@ na OLT correta”*. Antes a barra exigia uma fonte escolhida e só olhava nela.
 | Onde | Como ficou |
 |---|---|
 | `crates/app/src/ne.rs` | `busca_em_todas_de`: fontes **em sequência**, na ordem do cadastro, **para na primeira** que devolver a ONU. `busca_de` (uma fonte) segue, pelo mesmo `buscar_no_ne` |
+| fixtures de laboratório | **dado de laboratório não compete com OLT real**: com ao menos uma fonte ao vivo cadastrada (mesmo sem sessão), só as ao vivo são percorridas e contadas; sem nenhuma ao vivo (demo/lab), todas |
 | R1 | por fonte, só o que a busca de uma fonte já gasta (1 `ont index`; + 1 PON do AID onde achar). Fonte sem sessão **não** abre login, nem a reconexão automática pendente |
 | resultado | `achada_em` (rótulo, host, id), `consultadas`, `nao_consultadas` com motivo. Sem sessão, recusa e erro **não** contam como “não achou” |
 | critério | só SN; alias/VLAN continuam na fonte escolhida (e recusados no NE ao vivo) |
@@ -735,13 +736,13 @@ na OLT correta”*. Antes a barra exigia uma fonte escolhida e só olhava nela.
 ### Prova
 
 Só com mock/replay (`cargo test`, `scripts/verificar.sh`, `npm run check`): contagem de comandos por
-OLT (1 / 2 / 0 quando a segunda acha) e nenhum login com sessão caída.
+OLT (1 / 2 / 0 quando a segunda acha) e nenhum login com sessão caída. Com uma fonte ao vivo mais as
+fixtures, só a ao vivo aparece em `consultadas`/`nao_consultadas`, mesmo para um SN que a fixture tem
+(`busca_geral_com_olt_ao_vivo_ignora_as_fixtures`).
 
 ### Aberto
 
 - **Não provado em NE real** nem visto na tela.
-- As fixtures embutidas continuam na lista de fontes: são consultadas primeiro e aparecem na
-  contagem de “OLTs consultadas”.
 - Sessão caída aparece como não consultada; quem reconecta é o operador (ou a próxima operação na
   própria fonte).
 - Não há cancelar nem progresso por OLT: com muitas OLTs ou NE mudo a resposta demora.
