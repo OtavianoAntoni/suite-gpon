@@ -5,13 +5,15 @@
 set -uo pipefail
 
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# O `cargo` é nativo do Windows e não entende o caminho MSYS (`/c/...`): usa a forma `C:/...`.
+RAIZ_CARGO="$(cygpath -m "$RAIZ" 2>/dev/null || echo "$RAIZ")"
 FALHAS=0
 etapa() { printf '\n== %s ==\n' "$1"; }
 ok()    { printf 'OK   %s\n' "$1"; }
 falha() { printf 'FAIL %s\n' "$1"; FALHAS=$((FALHAS + 1)); }
 
 etapa "1/4 Rust: domínio + transporte + contrato com a UI"
-if cargo test --workspace -j 4 --manifest-path "$RAIZ/Cargo.toml" >/tmp/suite-gpon-cargo.log 2>&1; then
+if cargo test --workspace -j 4 --manifest-path "$RAIZ_CARGO/Cargo.toml" >/tmp/suite-gpon-cargo.log 2>&1; then
 	ok "$(grep -c '^test result: ok' /tmp/suite-gpon-cargo.log 2>/dev/null || echo n/a) suítes de teste passaram"
 else
 	falha "cargo test — ver /tmp/suite-gpon-cargo.log"
