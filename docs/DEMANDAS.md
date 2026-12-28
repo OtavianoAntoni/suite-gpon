@@ -36,10 +36,11 @@ MBeans existem, **falta licença**; (c) OMCI pelo OLT — nenhum comando medido 
 credencial por CPE no cofre (`cofre://cpe/<SN>/senha`), ops `get_cpe_wifi` e (travada na v1)
 `set_cpe_wifi`. Desenho em `docs/WIFI-CPE.md` (pré-requisitos, fases, decisões que dependem do dono).
 
-**Aberto:** como a operação troca o SSID hoje (não há procedimento em `Processos/Analyser`); valor
-de `gponOntIpHostIpAddress` (exige `queryData` num NE); o caminho de acesso à ONT. Medido em 28/12:
-o CLI do 7360 não tem WiFi/OMCI em `debug-command`/`oam`/`tools`/`tools perform`; o AMS não tem
-objeto `ontIpHost` para ONT sem VoIP nem devolve o atributo de IP (`IdmNotExistedAttribute`).
+**Aberto:** credencial de admin da ONT (o doc do N2 cita o usuário web `AdminGPON`; `ONTUSER` é por
+modelo e não lista o G-1426G-A); mapear a API da web GUI depois de logar.
+**Canal medido (28/12):** `http://<ip-fixo-do-cliente>:8080/` responde a web GUI Nokia WiFi da ONT
+(SPA `web_whw`, code `2501.23.03.A17a`); 22/23/80/443 em timeout (não há shell/`cfgcli`). O
+`cut-through` do AMS é telnet/CLI para o NE (doc do cliente AMS §20.1.1), não para a ONT.
 
 **Nota de campo (sonda `AmsColeta`):** o `run_ams.py` só encerra limpo se o último `cmd-N.txt`
 terminar em `quit`; sem isso o Java pendura até o timeout (a resposta já está em `raw/`).

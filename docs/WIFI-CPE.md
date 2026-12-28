@@ -20,22 +20,26 @@ adaptador A) e **AMS** (JMX/SMA). O SSID **não existe** em nenhum desses canais
 | AMS: **HDM (TR-069)** tem MBeans (`application.hdm:*`) mas **não há licença HDM** e `hdmInfoActivated = null` nas ONTs | `ams-licencas-20261224`, `wifi-.../raw/ams-02-byid.txt` |
 | AMS: `ontIpHost` existe só para ONT **com VoIP**; o atributo do IP volta `IdmNotExistedAttribute` por `queryData`; a ONT de um cliente sem VoIP **não tem** objeto `ontIpHost` | `wifi-.../raw/ams-01-qdne.txt`, `ams-01-qdna.txt`, `ams-01-qd.txt` |
 | Cofre: CPE só **Huawei** (`adminEp`) — não há credencial de ONT Nokia | `credenciais_cpe.md` |
+| **Canal até a ONT (28/12): HTTP na porta 8080 do IP fixo do cliente** — web GUI Nokia WiFi (SPA, code `2501.23.03.A17a`); 22/23/80/443 em timeout (sem shell) | `wifi-...-20261228/ont_8080_*.txt/html` |
+| Doc de referência do N2 (`cfgcli`, modelo TR-069): SSID/senha em `WLANConfiguration.{1,5}` (1 = 2.4G, 5 = 5G), `PreSharedKey.1.PreSharedKey`; a senha **não** se lê por `cfgcli -g`, só por acesso remoto; credencial `ONTUSER` por modelo — **G-1426G-A não consta** na tabela do doc | doc anexado pelo analista (fora do repo) |
 
 **Conclusão medida:** o SSID vive **na ONT**. Para ler ou trocar, o Suite GPON precisa de um canal
 que hoje não tem: **falar com a ONT (CPE)**.
 
 ---
 
-## 2. Pré-requisitos que ainda bloqueiam qualquer código (todos "a confirmar")
+## 2. Pré-requisitos — o que falta e o que já caiu (28/12)
 
-| # | O que falta | Por que bloqueia | Como medir |
-|---|---|---|---|
-| 1 | **Como chegar na ONT** (IP de gerência? VLAN de gerência? LAN do cliente?) | sem endereço, não há transporte | 1) ~~`?` em `debug-command`/`oam`/`tools`~~ — **medido 28/12, nada**; 2) NE: `show equipment ont interface <AID> detail` / `info configure` já medidos **não** trazem IP host; 3) AMS: sem objeto `ontIpHost` para ONT sem VoIP (medido 28/12) e o atributo de IP volta `IdmNotExistedAttribute`; 4) **confirmar com a operação** (caminho usado hoje) |
-| 2 | **Forma da UI da ONT**: HTTP ou HTTPS, porta, rota, se é HTML ou API | parser depende disso; a web (R2) não está acessível nesta estação | abrir a UI da ONT (1 host, 1 porta) depois de 1 |
-| 3 | **Credencial de admin da ONT** (por modelo? por cliente?) | sem credencial não há leitura | analista/operação; cofre hoje não tem |
-| 4 | Se há **comando OMCI** no OLT que leia WLAN | alternativa ao HTTP; evitaria sourcing | **medido 28/12: não** — `debug-command`, `oam`, `tools`, `tools perform` sem WiFi/OMCI |
+| # | Item | Situação (28/12) |
+|---|---|---|
+| 1 | **Como chegar na ONT** | **medido: `http://<ip-fixo-do-cliente>:8080/`** → web GUI Nokia WiFi (SPA, `web_whw`, `2501.23.03.A17a`); 22/23/80/443 em timeout (sem shell/`cfgcli`) |
+| 2 | **Forma da UI**: rotas/API | a UI é SPA Angular servida em `/web_whw/`; as rotas da API (login + WLAN) **a mapear depois de logar** |
+| 3 | **Credencial de admin da ONT** | **falta** — o doc do N2 cita o usuário web `AdminGPON` (e credencial `ONTUSER` por modelo, que **não** lista o G-1426G-A); cofre não tem ONT Nokia |
+| 4 | Comando OMCI no OLT | **não existe** (medido 28/12: `show`, `debug-command`, `oam`, `tools`, `tools perform`) |
+| 5 | `cut-through` do AMS | **é telnet/CLI para o NE (OLT)**, não para a ONT (doc do cliente AMS §20.1.1) — o N2 falou "cut-through" no sentido de "acesso remoto à ONT" |
 
-> **Regra:** nada de varrer endereços de ONT (R1). O endereço tem que vir de cadastro/inventário.
+> **Regra:** nada de varrer endereços de ONT (R1). O endereço vem do cadastro/inventário (aqui: o
+> IPv4 da sessão no RADIUS).
 
 ---
 
@@ -60,11 +64,19 @@ outro alvo (ver 3.4).
 `crates/cpe-nokia-http/` implementando `Transport` (crates/transport/src/lib.rs), no mesmo molde de
 `nokia-cli` e `tl1`:
 
-- `sessao.rs`: login na UI da ONT, cookie/basic conforme o que a medição (item 2) mostrar; **R1 em
-  código** (1 ONT por chamada; recusa qualquer varredura de faixa).
-- `parse.rs`: extrai SSID/segurança/canal do HTML **ou** JSON medido — com fixture anonimizada.
+- `sessao.rs`: login na UI web da ONT (porta 8080; o esquema de auth/cookie/CSRF sai do mapeamento
+  pós-login), `keep` de sessão curta; **R1 em código** (1 ONT por chamada; host = IPv4 da sessão no
+  RADIUS, nunca descoberto por varredura).
+- `parse.rs`: extrai SSID/segurança/canal do JSON/HTML **medido** — com fixture anonimizada. O mapa
+  de parâmetros do doc do N2 (modelo TR-069 da ONT) serve de referência de nomes:
+  `InternetGatewayDevice.LANDevice.1.WLANConfiguration.{1,5}.{SSID, PreSharedKey.1.PreSharedKey,
+  SSIDAdvertisementEnabled, Channel, X_CT-COM_APModuleEnable}` (1 = 2.4 GHz, 5 = 5 GHz).
 - `transport.rs`: `GetCpeWifi` → `CanonicalResult::CpeWifi(..)`; `SetCpeWifi` → `NaoSuportado` na v1
   (escrita desligada, igual às 4 escritas de ONU).
+
+> **Campo sem leitura possível (por comando):** o doc do N2 registra que **NOKIA não mostra a senha do
+> WiFi por `cfgcli -g`** — só por acesso remoto. Logo `senha_wifi` começa como `None`/"não informado"
+> até medir se a API web devolve esse campo.
 
 ### 3.3 Cofre
 
