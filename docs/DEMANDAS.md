@@ -37,7 +37,9 @@ credencial por CPE no cofre (`cofre://cpe/<SN>/senha`), ops `get_cpe_wifi` e (tr
 `set_cpe_wifi`. Desenho em `docs/WIFI-CPE.md` (pré-requisitos, fases, decisões que dependem do dono).
 
 **Aberto:** como a operação troca o SSID hoje (não há procedimento em `Processos/Analyser`); valor
-de `gponOntIpHostIpAddress` (exige `queryData` num NE); o caminho de acesso à ONT.
+de `gponOntIpHostIpAddress` (exige `queryData` num NE); o caminho de acesso à ONT. Medido em 28/12:
+o CLI do 7360 não tem WiFi/OMCI em `debug-command`/`oam`/`tools`/`tools perform`; o AMS não tem
+objeto `ontIpHost` para ONT sem VoIP nem devolve o atributo de IP (`IdmNotExistedAttribute`).
 
 **Nota de campo (sonda `AmsColeta`):** o `run_ams.py` só encerra limpo se o último `cmd-N.txt`
 terminar em `quit`; sem isso o Java pendura até o timeout (a resposta já está em `raw/`).

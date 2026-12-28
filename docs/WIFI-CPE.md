@@ -14,6 +14,7 @@ adaptador A) e **AMS** (JMX/SMA). O SSID **não existe** em nenhum desses canais
 | Fato | Evidência |
 |---|---|
 | OLT 7360: ajuda `?` de `show equipment ont` **sem** família wifi/wlan | `cli-help-20261224` (20 consultas) |
+| OLT 7360: `debug-command ?`, `oam ?`, `tools ?` e `tools perform ?` também **sem** WiFi/OMCI (28/12, `SDP-01`) | `wifi-...-20261228/cli-help-20261228` |
 | AMS: SMA (132 attrs), objeto `ont`, MBeans (1.105), DDL, docs do cliente 9.7.15 — **nada** de WiFi | `ams-poc-jmx-20261223`, `ams-ddl-20261223` |
 | AMS: `ontEquippedType` dá o **modelo** da ONT (`G-1425G-B`, `G-1426G-A`; os dois `hgu`) | `coleta-ALCLFCD51B75` (24/12), `wifi-...-20261228` (28/12) |
 | AMS: **HDM (TR-069)** tem MBeans (`application.hdm:*`) mas **não há licença HDM** e `hdmInfoActivated = null` nas ONTs | `ams-licencas-20261224`, `wifi-.../raw/ams-02-byid.txt` |
@@ -29,10 +30,10 @@ que hoje não tem: **falar com a ONT (CPE)**.
 
 | # | O que falta | Por que bloqueia | Como medir |
 |---|---|---|---|
-| 1 | **Como chegar na ONT** (IP de gerência? VLAN de gerência? LAN do cliente?) | sem endereço, não há transporte | 1) `?` em `debug-command`/`oam`/`tools` no CLI da OLT (ocioso — login de 28/12 recusado); 2) NE: `show equipment ont interface <AID> detail` / `info configure` já medidos **não** trazem IP host; 3) confirmar com a operação |
+| 1 | **Como chegar na ONT** (IP de gerência? VLAN de gerência? LAN do cliente?) | sem endereço, não há transporte | 1) ~~`?` em `debug-command`/`oam`/`tools`~~ — **medido 28/12, nada**; 2) NE: `show equipment ont interface <AID> detail` / `info configure` já medidos **não** trazem IP host; 3) AMS: sem objeto `ontIpHost` para ONT sem VoIP (medido 28/12) e o atributo de IP volta `IdmNotExistedAttribute`; 4) **confirmar com a operação** (caminho usado hoje) |
 | 2 | **Forma da UI da ONT**: HTTP ou HTTPS, porta, rota, se é HTML ou API | parser depende disso; a web (R2) não está acessível nesta estação | abrir a UI da ONT (1 host, 1 porta) depois de 1 |
 | 3 | **Credencial de admin da ONT** (por modelo? por cliente?) | sem credencial não há leitura | analista/operação; cofre hoje não tem |
-| 4 | Se há **comando OMCI** no OLT que leia WLAN | alternativa ao HTTP; evitaria sourcing | `?` nos grupos não abertos do CLI |
+| 4 | Se há **comando OMCI** no OLT que leia WLAN | alternativa ao HTTP; evitaria sourcing | **medido 28/12: não** — `debug-command`, `oam`, `tools`, `tools perform` sem WiFi/OMCI |
 
 > **Regra:** nada de varrer endereços de ONT (R1). O endereço tem que vir de cadastro/inventário.
 
