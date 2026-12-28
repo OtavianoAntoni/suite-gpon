@@ -34,7 +34,7 @@ MBeans existem, **falta licença**; (c) OMCI pelo OLT — nenhum comando medido 
 
 **Se virar código:** é capacidade nova de **CPE** (5º canal): transporte HTTP/HTTPS na ONT,
 credencial por CPE no cofre (`cofre://cpe/<SN>/senha`), ops `get_cpe_wifi` e (travada na v1)
-`set_cpe_wifi`.
+`set_cpe_wifi`. Desenho em `docs/WIFI-CPE.md` (pré-requisitos, fases, decisões que dependem do dono).
 
 **Aberto:** como a operação troca o SSID hoje (não há procedimento em `Processos/Analyser`); valor
 de `gponOntIpHostIpAddress` (exige `queryData` num NE); o caminho de acesso à ONT.
