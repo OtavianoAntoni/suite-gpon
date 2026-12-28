@@ -6,6 +6,47 @@ Não é decisão tomada nem escopo fechado: é fila. Quando virar entrega, sai d
 
 ---
 
+## 2026-12-28 — WiFi/SSID do CPE: não está no OLT nem no AMS (capacidade nova, 5º canal)
+
+**Pedido (dono, 28/12/2026):** cliente pede troca de credenciais WiFi (SSID). *"Veja onde está essa
+informação para coletar e trabalharmos isso na nossa ferramenta."*
+
+**O que foi medido (offline, 0 sessão em OLT/ONT; 2 sessões JMX de leitura no AMS):**
+
+| Onde | Resultado |
+|---|---|
+| repo `suite-gpon` (código) | 0 ocorrências de `ssid/wifi/wlan/wireless` |
+| AMS MBeans (185 domínios / 1.105 MBeans) | 0 de wifi/wlan; existem 9 `application.hdm:*` (TR-069) |
+| AMS SMA (132 atributos / 68 tipos) | 0 de WiFi; existe `gponOntIpHostIpAddress` (objetos `ontIpHost`, `ng2OntIpHost`, `vlanPortIpHost`, `ng2VlanPortIpHost`) |
+| AMS objeto `ont` (byid) | 0 de WiFi; dá `ontEquippedType` (modelos vistos: `G-1425G-B`, `G-1426G-A`) e `hdmInfoActivated` (nulo nos dois) |
+| filhos da ONT no AMS (`kidsall` ontIpHost/vlanPortIpHost/ontEthPort/ontVeipPort) | **0 objetos** nos dois modelos testados (o `kids`/`kidsall` do AMS não devolveu filho nenhum; o "achado" que aparecia era o cabeçalho do próprio comando no dump) |
+| docs do cliente AMS 9.7.15 (7 `toc.xml` + HTML) | 0 de wifi/ssid/wlan |
+| DDL do AMS (167 `CREATE TABLE`) | 0 |
+| licenças (7) | nenhuma HDM → TR-069 não operante |
+| CLI da OLT 7360 (ajuda `?`, 20 consultas de 24/12) | `show equipment ont ?` **sem** família wifi/wlan |
+| cofre | CPE só Huawei (`adminEp`) — sem credencial de ONT Nokia |
+
+**Conclusão:** o SSID vive na **ONT (HGU Nokia, G-142x)** e não em canal que o adaptador A fale
+(OLT CLI/TL1 + AMS JMX/SMA). Para coletar, é preciso **chegar na ONT**: (a) UI web pelo IP de
+gerência — o objeto `ontIpHost` não apareceu no AMS, valor SMA não consultado; (b) HDM/TR-069 —
+MBeans existem, **falta licença**; (c) OMCI pelo OLT — nenhum comando medido (`debug-command`,
+`oam`, `tools` nunca abertos); (d) LAN do cliente.
+
+**Se virar código:** é capacidade nova de **CPE** (5º canal): transporte HTTP/HTTPS na ONT,
+credencial por CPE no cofre (`cofre://cpe/<SN>/senha`), ops `get_cpe_wifi` e (travada na v1)
+`set_cpe_wifi`.
+
+**Aberto:** como a operação troca o SSID hoje (não há procedimento em `Processos/Analyser`); valor
+de `gponOntIpHostIpAddress` (exige `queryData` num NE); o caminho de acesso à ONT.
+
+**Nota de campo (sonda `AmsColeta`):** o `run_ams.py` só encerra limpo se o último `cmd-N.txt`
+terminar em `quit`; sem isso o Java pendura até o timeout (a resposta já está em `raw/`).
+
+**R2:** nesta rodada não havia web disponível (`web_search`/`web_extract` sem backend; buscadores
+bloqueiam `curl` com anti-bot) → a medição só foi feita depois de autorizada pelo dono.
+
+---
+
 ## 2026-12-24 — Fechamento de ARP com a rede local (MACs aprendidos na ONU)
 
 **Pedido (dono, 24/12/2026):** *"Também deve voltar o fechamento de ARP com rede local (equipamento
